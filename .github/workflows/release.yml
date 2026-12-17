@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests & clippy
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows release zip & SHA-256 checksum
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stageDir = "dist/brave-rust-$tag-windows-x86_64"
+          $zipName = "brave-rust-$tag-windows-x86_64.zip"
+          $shaName = "$zipName.sha256"
+
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item target/release/brave-rust.exe $stageDir/
+          Copy-Item README.md $stageDir/
+          Copy-Item LICENSE $stageDir/
+
+          Compress-Archive -Path "$stageDir/*" -DestinationPath $zipName -Force
+          $hash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath $shaName -Encoding ascii -NoNewline
+
+          $exeSize = [math]::Round((Get-Item target/release/brave-rust.exe).Length / 1MB, 2)
+          Write-Host "Packaged $zipName (exe: $exeSize MB, sha256: $hash)"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            brave-rust-${{ github.ref_name }}-windows-x86_64.zip
+            brave-rust-${{ github.ref_name }}-windows-x86_64.zip.sha256

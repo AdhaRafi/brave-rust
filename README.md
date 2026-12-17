@@ -1,168 +1,194 @@
+<div align="center">
+
+<img src="assets/brave-rust.svg" width="128" alt="brave-rust logo" />
+
 # brave-rust
 
+**A lightweight, bloat-free Brave-inspired desktop browser for Windows, written in Rust.**
+
+[📦 Downloads](#-downloads--installation) •
+[⚡ Highlights](#-highlights) •
+[✨ Showcase](#-showcase) •
+[📊 Benchmarks](#-benchmarks) •
+[📋 Features](#-feature-matrix--roadmap) •
+[🏗️ Architecture](#️-architecture) •
+[🛠️ Build & Run](#️-build--run) •
+[❓ FAQ](#-faq)
+
+[![Release](https://img.shields.io/github/v/release/AdhaRafi/brave-rust?include_prereleases&label=Release&color=FB542B)](https://github.com/AdhaRafi/brave-rust/releases/latest)
+[![CI](https://github.com/AdhaRafi/brave-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/AdhaRafi/brave-rust/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
-[![Shields](https://img.shields.io/badge/Adblock-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
-[![Release Size](https://img.shields.io/badge/Release%20Binary-4.10%20MB-2ea44f)](#performance--memory-benchmarks)
-[![Tests](https://img.shields.io/badge/Tests-40%2F40%20Passing-brightgreen)](#verification)
+[![Platform](https://img.shields.io/badge/Windows%2010%2F11-WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
+[![Shields](https://img.shields.io/badge/Shields-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
+[![Binary Size](https://img.shields.io/badge/Release%20Exe-4.10%20MB-2ea44f)](#-benchmarks)
+[![Tests](https://img.shields.io/badge/Tests-40%2F40%20Passing-brightgreen)](#-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A lightweight, Windows-first desktop browser written in **Rust**, combining **WebView2**, Brave's native **`adblock-rust`** engine, a **Zero-WebView New Tab Page**, and an aggressive-smart **Hybrid Memory Saver** — delivering an authentic Brave Dark & Private Mode experience with **zero Crypto, Rewards, News, or AI bloat**.
+<br />
+
+<img src="docs/screenshots/ntp-brave-ui.png" width="900" alt="brave-rust Brave Dark UI and Zero-WebView New Tab Page" />
+
+</div>
+
+> [!NOTE]
+> **Disclaimer:** `brave-rust` is an independent, experimental open-source project written in Rust. It is **not affiliated with, endorsed by, or sponsored by Brave Software, Inc.** "Brave" and the Brave Lion mark belong to Brave Software, Inc.
 
 ---
 
-## Screenshots & Live Proof
+## 📦 Downloads & Installation
 
-All screenshots below were captured directly from the compiled Windows release binary (`target\release\brave-rust.exe --portable`) running live on Windows 11 with WebView2 Runtime.
+### Prebuilt Windows Binary (Recommended)
+Download the latest release package from [**GitHub Releases**](https://github.com/AdhaRafi/brave-rust/releases/latest):
 
-### Authentic Brave Dark UI & Zero-WebView New Tab Page
-Frameless Windows 11 window (`DWMWA_WINDOW_CORNER_PREFERENCE` rounded corners + dark hairline border), custom Brave Dark chrome, exact Brave Lion SVG & embedded multi-res `.ico`, live Eco/RAM pill, and Zero-WebView integrated New Tab Page (**0 extra WebView2 processes or RAM for New Tabs**).
+1. Download `brave-rust-v0.1.0-windows-x86_64.zip` and `brave-rust-v0.1.0-windows-x86_64.zip.sha256`.
+2. *(Optional)* Verify the SHA-256 checksum in PowerShell:
+   ```powershell
+   $expected = (Get-Content .\brave-rust-v0.1.0-windows-x86_64.zip.sha256).Split()[0].ToUpper()
+   $actual = (Get-FileHash .\brave-rust-v0.1.0-windows-x86_64.zip -Algorithm SHA256).Hash
+   if ($actual -eq $expected) { "SHA-256 OK: $actual" } else { "MISMATCH!" }
+   ```
+3. Extract and launch `brave-rust.exe` (uses `%LOCALAPPDATA%\brave-rust` by default), or launch in **Portable Mode** to keep all data in `.\data`:
+   ```powershell
+   .\brave-rust.exe --portable
+   ```
 
-![brave-rust New Tab Page and Brave Dark UI](docs/screenshots/ntp-brave-ui.png)
-
-### Live Multi-Site Browsing (6 Tabs Active with Automatic LRU Sleep)
-Loading 6 real sites (`example.com`, `rust-lang.org`, `en.wikipedia.org`, `github.com/brave/adblock-rust`, `docs.rs`, `news.ycombinator.com`): the 4-live-tab LRU budget automatically unloads the oldest 2 background tabs (`🌙` badge) while keeping total Working Set at **209.4 MB** (`203 MB` on the live Eco pill).
-
-![brave-rust 6-tab multi-site browsing](docs/screenshots/multitab-active.png)
-
-### One-Click "Free RAM Now" (Instant Memory Reclamation)
-Clicking the toolbar `🍃 Eco` pill (or **Free RAM Now** in Settings) immediately unloads all inactive background tabs and trims process-tree working sets via Win32 `K32EmptyWorkingSet`, dropping the live session from **11 processes / 209.4 MB WS -> 8 processes / 117.6 MB WS** (`82 MB` Eco pill, **-48.8% Private RAM**).
-
-![brave-rust 6-tab session after Free RAM Now](docs/screenshots/multitab-eco-freed.png)
-
----
-
-## What Was Built (Engineering & Optimization Log)
-
-Everything implemented, optimized, and live-verified across five engineering phases:
-
-- [x] **Phase 1 — Core Browser & Brave Shields MVP**
-  - Multi-window `tao` + `wry` Windows shell with deterministic `WS_CLIPSIBLINGS` child HWND z-order and zero layout clipping.
-  - Native WebView2 `WebResourceRequested` COM interception wired to Brave's **`adblock-rust 0.13`** engine (returning empty `204 No Content` responses with real-time per-tab & global counters).
-  - Bundled offline starter ad/tracker blocklist + asynchronous 24h **EasyList & EasyPrivacy** updater persisted to a fast-loading binary `adblock.dat` cache, plus automatic **HTTP → HTTPS** upgrades (skipping localhost/LAN).
-  - Local SQLite persistence for bookmarks, history, frequency/recency-ranked omnibox autocomplete, per-site Shields exceptions, stats, and settings.
-  - **Private Mode** (`Ctrl+Shift+N`, WebView2 `InPrivate` profile) with strictly **zero SQLite writes**, plus `--portable` (`./data`) and standard (`%LOCALAPPDATA%\brave-rust`) storage modes.
-
-- [x] **Phase 2 — Authentic Brave UI & Binary/SQLite Optimization**
-  - Authentic **Brave Dark** (`#17171f` / `#26262f` / `#1b1b22` + `#fb542b` orange) and **Brave Private Purple** (`#241639` / `#33204f` + `#a37cf0`) frameless custom titlebar, toolbar, omnibox with domain highlight + embedded bookmark ribbon, and docked `320px` side panels (**Shields**, **Bookmarks**, **History**, **Settings**).
-  - Zero-flicker WebView2 dark backdrops (`SetDefaultBackgroundColor`) and native **Windows 11 DWM** rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`) + dark hairline border (`DWMWA_BORDER_COLOR`).
-  - Release binary trimmed to **`4.10 MB`** using `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, trimmed crate defaults, and Windows SChannel OS roots (`ureq` `native-tls-no-default`, dropping `webpki-root-certs`).
-  - SQLite tuned with `WAL`, `synchronous = NORMAL`, `temp_store = MEMORY`, `4 MB` cache cap, `16 MB` mmap, covering indexes, and `prepare_cached` statements.
-  - Switched `adblock-rust` parsing to `RuleTypes::NetworkOnly` (`~50%` smaller filter RAM & `.dat` footprint), zero-alloc HTTP/HTTPS request hot path, and `150ms` coalesced stats/IPC batching.
-
-- [x] **Phase 3 — Extreme RAM & Process-Count Cut (`20 procs / 1,149.6 MB → 8 procs / 117.6 MB`)**
-  - **Zero-WebView Integrated NTP (`#ntp-view`)**: embedded directly inside Chrome UI so opening New Tabs allocates **0 extra WebView2 controllers, 0 processes, and 0 MB RAM**.
-  - Single shared `ICoreWebView2Environment` across Chrome UI, Normal, and InPrivate views (preventing duplicate browser/GPU/network process trees).
-  - Tuned Chromium flags: disabled `BackForwardCache`, `SpareRendererForSitePerProcess`, `Prerender2`, `OptimizationHints`, `MediaRouter`, and Edge UI overlays; enforced `--renderer-process-limit=2`, `--process-per-site`, `--js-flags=--optimize-for-size`, and capped disk/media caches.
-  - Aggressive-smart **Hybrid Memory Saver**: `60s` idle → native `ICoreWebView2_3::TrySuspend` + `MemoryUsageLevel::Low`; `5m` idle or `>4` live content tabs (LRU) → full WebView drop (`0 MB`, recreated on click), while protecting active, audio-playing (`IsDocumentPlayingAudio`), pinned, and internal tabs.
-  - Added Win32 process-tree telemetry (`CreateToolhelp32Snapshot` + `K32GetProcessMemoryInfo`), live toolbar `🍃 Eco` RAM pill, one-click **Free RAM Now** (`K32EmptyWorkingSet`), and automatic Windows **EcoQoS** (`ProcessPowerThrottling`) when unfocused.
-
-- [x] **Phase 4 — Exact Brave Lion Identity & Polish**
-  - Replaced placeholder icons with a pixel-accurate symmetric cubic-Bezier **Brave Lion SVG** (`99.58%` IoU) across the tab favicon, toolbar Shields button (with grayscale `shields-down` state), Shields panel header, and NTP brand.
-  - Built a zero-dependency pure-Rust 4×4 supersampled **multi-res `.ico` (`64 / 48 / 32 / 16px`)** embedded directly into `brave-rust.exe` via `build.rs` + `rc.exe` and applied to every `tao` window so Task Manager, Taskbar, Explorer, and Alt-Tab display the crisp transparent Brave Lion icon.
-
-- [x] **Phase 5 — Automated & Live Windows Verification**
-  - **`40 / 40` unit tests passing** (`cargo test`) and **`0` clippy warnings** (`cargo clippy --all-targets -- -D warnings`).
-  - Live Windows 11 `--portable` smoke testing & multi-site benchmarks caught and resolved real-world defects prior to release (including a `ureq 3` release-mode `TlsProvider::NativeTls` startup panic and an `<input>:focus-visible` CSS specificity bug inside rounded pills), verified clean exit with **0 orphan processes**.
+> **Requirements:** Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 
 ---
 
-## Performance & Memory Benchmarks
+## ⚡ Highlights
 
-Measured on Windows 11 (125% DPI, `1600×1025` client) using `target\release\brave-rust.exe --portable` with full compiled EasyList + EasyPrivacy `NetworkOnly` filter engine loaded:
+- **Tiny Native Footprint** — **`4.10 MB`** stripped fat-LTO release executable; Rust host process uses just **`10.35 MB`** private RAM even with full compiled EasyList + EasyPrivacy loaded.
+- **Drastically Lower RAM & Process Count** — Cuts 6-tab multi-site browsing down to **`8 processes / 117.6 MB`** Working Set (`82 MB` Eco pill) after one-click **Free RAM Now**, versus `20 processes / 1,321 MB` on regular Brave Desktop.
+- **Zero-WebView New Tab Page** — Opening 1 or 20 New Tabs spawns **0 extra WebView2 controllers, 0 processes, and 0 MB RAM**.
+- **Native Brave Shields (`adblock-rust`)** — Real-time COM `WebResourceRequested` interception, `NetworkOnly` filter engine, bundled offline rules, 24h async EasyList + EasyPrivacy `.dat` cache over Windows SChannel, per-domain toggles, and automatic **HTTP → HTTPS** upgrades.
+- **Zero Bloat** — Pure vanilla HTML/CSS/ES6 Chrome UI embedded at compile time via `include_str!`. **No Crypto wallet, Rewards, News feed, VPN upsells, or AI sidebars.**
+
+---
+
+## ✨ Showcase
+
+### 1. Authentic Brave Dark UI & Zero-WebView New Tab Page
+Frameless Windows 11 DWM rounded corners & dark hairline border, custom Brave Dark chrome (`#17171f` / `#26262f` / `#1b1b22`), exact Brave Lion SVG & embedded `64/48/32/16px` `.ico`, live `🍃 Eco` RAM pill, and integrated Zero-WebView NTP.
+
+<img src="docs/screenshots/ntp-brave-ui.png" width="880" alt="Authentic Brave Dark UI and Zero-WebView NTP" />
+
+### 2. Live Brave Shields Side Panel
+Docked `320px` right panel (deterministic `WS_CLIPSIBLINGS` z-order, zero overlap with WebView2 content) with per-site Shields toggle, real-time blocked breakdown, and lifetime global stats.
+
+<img src="docs/screenshots/shields-panel.png" width="880" alt="Brave Shields Side Panel live" />
+
+### 3. Private Window Mode (`Ctrl+Shift+N`)
+Isolated WebView2 `InPrivate` session (`IsInPrivateModeEnabled`), authentic Brave Private Purple chrome & NTP card, and strictly **zero SQLite writes** in Private Mode.
+
+<img src="docs/screenshots/private-window.png" width="880" alt="Brave Private Window Mode" />
+
+### 4. 6-Tab Multi-Site Browsing with Automatic LRU Sleep
+Loading 6 real websites simultaneously (`example.com`, `rust-lang.org`, `en.wikipedia.org`, `github.com/brave/adblock-rust`, `docs.rs`, `news.ycombinator.com`): the 4-live-tab cap automatically unloads the oldest 2 background tabs (`🌙` badge) while holding total Working Set to **209.4 MB** (`203 MB` Eco pill).
+
+<img src="docs/screenshots/multitab-active.png" width="880" alt="6-tab multi-site browsing with automatic LRU sleep" />
+
+### 5. One-Click "Free RAM Now" (`82 MB` Eco Pill)
+Clicking the toolbar `🍃 Eco` pill or **Free RAM Now** unloads all inactive background tabs and trims process-tree working sets via Win32 `K32EmptyWorkingSet`, dropping the 6-tab session to **8 processes / 117.6 MB WS** (**-48.8% Private RAM**).
+
+<img src="docs/screenshots/multitab-eco-freed.png" width="880" alt="6-tab session after Free RAM Now" />
+
+---
+
+## 📊 Benchmarks
+
+Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 Runtime `159.x`) using `target\release\brave-rust.exe --portable` with full EasyList + EasyPrivacy (`adblock.dat`) loaded:
 
 | Scenario | Process Count | Total Working Set | Total Private Commit | Notes |
 |---|---:|---:|---:|---|
-| Brave Desktop (reference Task Manager) | 20 | 1,321.0 MB | — | Standard Chromium-based desktop browser |
-| `brave-rust` — 1-Tab Idle (Zero-WebView NTP) | **7** | **394.1 MB** | **305.4 MB** | Rust host process: **10.35 MB** private / **36.34 MB** WS |
-| `brave-rust` — 6-Tab Multi-Site Browsing | **11** | **209.4 MB** | **800.9 MB** | Auto-unloaded 2 oldest tabs via 4-tab LRU cap (`203 MB` Eco pill) |
-| `brave-rust` — 6-Tab After **Free RAM Now** | **8** | **117.6 MB** | **409.8 MB** | **-3 procs**, **-43.8% WS**, **-48.8% Private** (`82 MB` Eco pill) |
+| Brave Desktop *(Task Manager reference)* | 20 | 1,321.0 MB | — | Standard Chromium desktop browser |
+| `brave-rust` — Pre-Optimization Baseline | 20 | 1,149.6 MB | — | Before shared env, flags, Zero-WebView NTP & LRU cap |
+| **`brave-rust` — 1-Tab Idle (Zero-WebView NTP)** | **7** | **394.1 MB** | **305.4 MB** | Rust host: **10.35 MB** private / **36.34 MB** WS |
+| **`brave-rust` — 6-Tab Multi-Site Browsing** | **11** | **209.4 MB** | **800.9 MB** | 4-live-tab LRU auto-unloaded 2 tabs (`203 MB` Eco pill) |
+| **`brave-rust` — 6-Tab After Free RAM Now** | **8** | **117.6 MB** | **409.8 MB** | **-3 procs**, **-43.8% WS**, **-48.8% Private** (`82 MB` Eco pill) |
 
-### Verification
-- **Release Binary Size**: **`4.10 MB`** (`4,301,312` bytes) with `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel OS roots (`native-tls-no-default`), and embedded multi-res `16/32/48/64px` `.ico`.
-- **Unit Tests**: **`40 / 40` passing** (`cargo test` covering config, SQLite storage & PRAGMAs, Shields blocking/HTTPS/serialization, Memory Saver policies, UI asset/IPC formatting, and Win32 process-tree sampling).
-- **Static Analysis**: **`0` warnings** under `cargo clippy --all-targets -- -D warnings`.
-
----
-
-## Key Features
-
-- **Native Brave Shields (`adblock-rust`)**:
-  - Hooks directly into WebView2's `WebResourceRequested` COM event (`*`, `ALL`), returning empty `204 No Content` responses for matched ads/trackers with real-time coalesced counter updates.
-  - Zero-allocation HTTP/HTTPS hot-path pre-filter + `RuleTypes::NetworkOnly` filter parsing.
-  - Bundled offline starter rules for immediate first-launch protection plus a 24h asynchronous background updater fetching **EasyList** & **EasyPrivacy** over Windows SChannel and persisting a fast-loading binary `adblock.dat` cache.
-  - Per-domain Shields toggle (persisted in SQLite) and automatic **HTTP -> HTTPS** upgrade (skipping localhost / `.local` / private LAN IPs).
-- **Zero-WebView Integrated New Tab Page**:
-  - Rendered directly inside the Chrome UI layer (`#ntp-view`) whenever the active tab is `brave://newtab` — eliminating extra WebView2 controllers, renderer processes, and RAM overhead.
-- **Hybrid Memory Saver + Win32 Eco Telemetry**:
-  - **60s idle** -> native WebView2 `ICoreWebView2_3::TrySuspend` + `MemoryUsageLevel::Low` (DOM & scroll preserved).
-  - **5m idle or >4 live content tabs (LRU)** -> full WebView teardown (`0 MB`, metadata preserved, recreated seamlessly on tab click).
-  - Active, audible (`ICoreWebView2_8::IsDocumentPlayingAudio`), pinned, and internal tabs are never slept.
-  - Live process-tree RAM/process meter (`CreateToolhelp32Snapshot` + `K32GetProcessMemoryInfo`), one-click **Free RAM Now** (`K32EmptyWorkingSet`), and automatic Windows **EcoQoS** (`ProcessPowerThrottling`) when unfocused.
-- **Multi-Window Normal & Private Mode (`Ctrl+Shift+N`)**:
-  - Shared single `ICoreWebView2Environment` with WebView2 `IsInPrivateModeEnabled` (`with_incognito(true)`), distinct Brave purple theme, and strictly **zero SQLite writes** in Private Mode.
-- **Fast Local SQLite Persistence (`WAL`)**:
-  - Bookmarks, History, Omnibox autocomplete (frequency + recency ranked), per-site Shields exceptions, stats, and settings backed by bundled SQLite (`WAL`, `temp_store = MEMORY`, `4 MB` cache cap, prepared statement cache).
-- **Portable & Standard Data Modes**:
-  - Default storage in `%LOCALAPPDATA%\brave-rust`, or run with `--portable` to keep all data in `./data`.
-- **Clean, Zero-Bloat Design**:
-  - Pure vanilla HTML/CSS/ES6 Chrome UI embedded at compile time via `include_str!`; deterministic `WS_CLIPSIBLINGS` HWND z-order with zero clipping; no Crypto, Rewards, News, or AI bloat.
+**Build & Quality Metrics:**
+- **Release Binary**: `4.10 MB` (`4,301,312` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
+- **Unit Tests**: `40 / 40` passing (`cargo test`).
+- **Lint**: `0` warnings (`cargo clippy --all-targets -- -D warnings`).
 
 ---
 
-## Architecture
+## 📋 Feature Matrix & Roadmap
+
+| Feature | Status | Details |
+|---|:---:|---|
+| Native Ad & Tracker Blocking (`adblock-rust`) | ✅ | WebView2 `WebResourceRequested`, EasyList + EasyPrivacy `.dat` cache, per-site toggle |
+| Automatic HTTP → HTTPS Upgrade | ✅ | Skips `localhost`, `.local`, and private LAN IPs |
+| Zero-WebView Integrated New Tab Page | ✅ | Rendered inside Chrome UI (`#ntp-view`) with 0 extra WebView2 processes |
+| Hybrid Memory Saver + Win32 EcoQoS | ✅ | 60s `TrySuspend`, 5m / 4-tab LRU unload, `IsDocumentPlayingAudio` guard, `K32EmptyWorkingSet` |
+| Live RAM & Process Meter + Free RAM Now | ✅ | Process-tree telemetry via `CreateToolhelp32Snapshot` + `K32GetProcessMemoryInfo` |
+| Multi-Window Normal & Private Mode | ✅ | `Ctrl+Shift+N`, WebView2 `InPrivate`, strictly zero SQLite writes in Private Mode |
+| Bookmarks, History & Omnibox Autocomplete | ✅ | Bundled SQLite (`WAL`, `prepare_cached`), frequency + recency ranking |
+| Portable Mode (`--portable`) | ✅ | Self-contained `.\data` directory alongside standard `%LOCALAPPDATA%\brave-rust` |
+| Frameless Brave Dark / Private UI + Win11 DWM | ✅ | Rounded corners, dark hairline border, docked 320px side panels, embedded `.ico` |
+| Downloads Manager Panel | 🗺️ | Planned — WebView2 `DownloadStarting` handler + side-panel progress UI |
+| Find in Page (`Ctrl+F`) | 🗺️ | Planned — inline Chrome find bar wired to active Content WebView |
+| Cosmetic CSS Element Hiding | 🗺️ | Planned — optional cosmetic filter injection toggle alongside `NetworkOnly` mode |
+| macOS (`WKWebView`) & Linux (`WebKitGTK`) Backends | 🗺️ | Planned — clean platform boundary already isolated under `src/webview/windows.rs` |
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    Main["main.rs / tao EventLoop"] --> App["app.rs (Multi-Window State & Layout)"]
+    App --> ChromeWV["Chrome UI WebView (chrome-ui:// + #ntp-view + 320px Side Panel)"]
+    App --> ContentWV["Lazy Content WebViews (0 for NTP, <=4 live LRU)"]
+    ChromeWV <-->|"JSON IPC (IpcCommand / UiEvent)"| App
+    ContentWV -->|"WebResourceRequested COM"| Shields["ShieldsEngine (adblock-rust + adblock.dat)"]
+    App --> MemSaver["MemorySaver (60s TrySuspend / 5m & 4-Tab Unload)"]
+    App --> Win32["webview/windows.rs (DWM, EcoQoS, K32EmptyWorkingSet, RAM Meter)"]
+    App --> SQLite["storage.rs (SQLite WAL: Bookmarks, History, Stats, Settings)"]
+    Shields --> Updater["shields/updater.rs (24h Async SChannel EasyList/EasyPrivacy)"]
+```
 
 ```text
 brave-rust/
-├── build.rs                 # Zero-dependency multi-res .ico generator & Windows rc.exe resource hook
+├── assets/brave-rust.svg        # Standalone exact Brave Lion vector logo
+├── build.rs                     # Zero-dep 64/48/32/16px .ico generator + rc.exe linker hook
 ├── src/
-│   ├── main.rs              # Entry point
-│   ├── lib.rs               # Crate module exports
-│   ├── types.rs             # Shared domain models, AppSettings, MemoryInfo, IpcCommand & UiEvent
-│   ├── config.rs            # CLI (--portable), data paths, omnibox normalization, procedural Brave icon
-│   ├── storage.rs           # Bundled SQLite (WAL, cached statements, bookmarks, history, autocomplete)
-│   ├── memory_saver.rs      # Hybrid 60s Suspend / 5m & 4-tab LRU Unload policy + Force Unload
-│   ├── shields/
-│   │   ├── mod.rs           # Thread-safe adblock-rust engine, zero-alloc hot path, HTTPS upgrade
-│   │   ├── bundled_rules.rs # Curated offline ad/tracker starter filter list
-│   │   └── updater.rs       # Async EasyList/EasyPrivacy SChannel updater & adblock.dat cache
-│   ├── ui/
-│   │   ├── mod.rs           # Compile-time embedded assets & custom-protocol asset resolver
-│   │   ├── chrome.{html,css,js}  # Authentic Brave Dark/Private frameless chrome, Zero-WebView NTP, side panels
-│   │   └── newtab.{html,css,js}  # Standalone Brave-style New Tab assets
-│   ├── webview/
-│   │   ├── mod.rs           # Cross-platform ChildWebView abstraction & shared WebViewProfilePool
-│   │   └── windows.rs       # WebView2 COM hooks (Shields, TrySuspend/Audio, DWM, EcoQoS, RAM meter)
-│   └── app.rs               # Multi-window tao event loop, non-overlapping layout, coalesced IPC/stats
-└── docs/screenshots/        # Verified live release screenshots
+│   ├── main.rs / lib.rs         # Binary entry point & module exports
+│   ├── types.rs                 # Shared domain types, AppSettings, MemoryInfo, IpcCommand & UiEvent
+│   ├── config.rs                # CLI (--portable), data paths, omnibox parser, 4x-SSAA lion icon
+│   ├── storage.rs               # Bundled SQLite (WAL, cached queries, bookmarks, history, autocomplete)
+│   ├── memory_saver.rs          # Hybrid 60s Suspend / 5m & 4-tab LRU Unload + Force Unload policy
+│   ├── shields/                 # adblock-rust engine, offline starter rules, async SChannel updater
+│   ├── ui/                      # Compile-time embedded vanilla HTML/CSS/JS Chrome & NTP assets
+│   ├── webview/                 # Cross-platform ChildWebView pool & Windows WebView2 COM hooks
+│   └── app.rs                   # Multi-window event loop, non-overlapping layout, 150ms coalesced IPC
+└── docs/screenshots/            # Verified live Windows 11 release screenshots
 ```
 
 ---
 
-## Build & Run
+## 🛠️ Build & Run
 
 ### Prerequisites
-- **Windows 10 / 11** with **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11).
+- **Windows 10 / 11 (x64)** with **Microsoft Edge WebView2 Runtime**.
 - **Rust toolchain** (`rustup`, MSVC target `x86_64-pc-windows-msvc`).
 
-### Build
+### Commands
 ```powershell
-# Run all unit tests
+# Run all 40 unit tests
 cargo test
 
-# Lint check (zero warnings)
+# Lint check (0 warnings)
 cargo clippy --all-targets -- -D warnings
 
-# Optimized release build (~4.1 MB executable)
+# Build optimized release binary (~4.10 MB)
 cargo build --release
-```
 
-### Run
-```powershell
-# Standard mode (stores profile in %LOCALAPPDATA%\brave-rust)
+# Launch (standard %LOCALAPPDATA%\brave-rust profile)
 .\target\release\brave-rust.exe
 
-# Portable mode (stores profile, SQLite DB & adblock.dat in .\data)
+# Launch in portable mode (stores DB, WebView2 profile & adblock.dat in .\data)
 .\target\release\brave-rust.exe --portable
 ```
 
@@ -174,16 +200,66 @@ cargo build --release
 | `Ctrl+N` | New Normal Window |
 | `Ctrl+Shift+N` | New Private Window (`InPrivate`) |
 | `Ctrl+L` / `Alt+D` | Focus Omnibox |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch next / previous tab |
 | `F5` / `Ctrl+R` | Reload active tab |
-| `Alt+Left` / `Alt+Right` | Back / Forward |
+| `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
+
+<details>
+<summary><strong>📜 Engineering & Optimization Log (Phases 1–5)</strong></summary>
+
+- **Phase 1 — Core Browser & Brave Shields MVP**: Multi-window `tao` + `wry` shell, WebView2 `WebResourceRequested` COM interception with `adblock-rust 0.13`, bundled offline rules + async EasyList/EasyPrivacy `.dat` updater, HTTP → HTTPS upgrades, SQLite bookmarks/history/autocomplete, Private Mode (`InPrivate`, zero SQLite writes), `--portable` mode.
+- **Phase 2 — Authentic Brave UI & Binary/SQLite Optimization**: Brave Dark & Private Purple chrome, docked `320px` side panels, zero-flicker `#17171f`/`#241639` backdrops, Win11 DWM rounded corners, `opt-level = "z"` + `lto = "fat"` + Windows SChannel (`native-tls-no-default`), SQLite `WAL` + `prepare_cached`, `RuleTypes::NetworkOnly` (`~50%` smaller filter footprint), `150ms` coalesced stats/IPC batching.
+- **Phase 3 — Extreme RAM & Process-Count Cut (`20 procs / 1,149.6 MB → 8 procs / 117.6 MB`)**: Zero-WebView integrated NTP, single shared `ICoreWebView2Environment`, disabled `BackForwardCache` / `SpareRendererForSitePerProcess` / `Prerender2`, `--renderer-process-limit=2` + `--js-flags=--optimize-for-size`, aggressive-smart Hybrid Memory Saver (`60s` `TrySuspend`, `5m` / `4`-tab LRU unload), Win32 `K32EmptyWorkingSet` + EcoQoS + live `🍃 Eco` RAM pill & one-click **Free RAM Now**.
+- **Phase 4 — Exact Brave Lion Identity & Polish**: Pixel-accurate symmetric cubic-Bezier Brave Lion SVG (`99.58%` IoU) across UI + zero-dep 4×4 supersampled `64/48/32/16px` `.ico` embedded into `brave-rust.exe` via `build.rs` & window icon.
+- **Phase 5 — Automated & Live Verification**: `40/40` unit tests, `0` clippy warnings, live Windows 11 multi-site benchmarks & screenshot verification (caught and fixed real release `ureq 3` TLS startup panic and CSS pill focus-ring specificity bug), verified 0 orphan processes on exit.
+
+</details>
 
 ---
 
-## Disclaimer
+## ❓ FAQ
 
-`brave-rust` is an independent, experimental open-source project built in Rust for learning and lightweight Windows browsing. It is **not affiliated with, endorsed by, or sponsored by Brave Software, Inc.** "Brave" and the Brave Lion mark belong to Brave Software, Inc.
+<details>
+<summary><strong>Why WebView2 instead of a custom HTML/CSS/JS rendering engine?</strong></summary>
 
-## License
+Building a modern web engine from scratch requires tens of millions of lines of code and years of security maintenance. Using Windows' built-in **WebView2 Runtime** keeps the `brave-rust` binary at **`4.10 MB`** while maintaining 100% compatibility with modern web apps (YouTube, GitHub, Google Docs, web games) and letting us focus entirely on native Rust orchestration, `adblock-rust` network blocking, and aggressive RAM control.
 
-Licensed under the [MIT License](LICENSE).
+</details>
+
+<details>
+<summary><strong>How does brave-rust compare to official Brave Browser?</strong></summary>
+
+Official Brave ships a complete custom Chromium fork with sync, extensions, DevTools, Tor, Leo AI, Brave Rewards, News, and Wallet. `brave-rust` is a minimalist, ultra-lightweight alternative focused purely on fast everyday browsing + native `adblock-rust` Shields + aggressive tab sleeping, stripping away all non-browsing features to cut process count and memory dramatically.
+
+</details>
+
+<details>
+<summary><strong>Does Private Mode write anything to disk?</strong></summary>
+
+No browsing data is persisted to SQLite in Private Windows (`Ctrl+Shift+N`) — history recording, bookmark mutations, and stats writes are skipped, and WebView2 runs with `IsInPrivateModeEnabled` (`with_incognito(true)`) so cookies, cache, and storage are discarded when the Private Window closes.
+
+</details>
+
+<details>
+<summary><strong>How does Memory Saver handle YouTube or background audio?</strong></summary>
+
+`MemorySaver` explicitly queries `ICoreWebView2_8::IsDocumentPlayingAudio` (and tracks `IsDocumentPlayingAudioChanged`) before suspending or unloading any tab. Active tabs, tabs playing audio, pinned tabs, and internal `brave://` tabs are **never** put to sleep or evicted by LRU.
+
+</details>
+
+<details>
+<summary><strong>Why does Windows SmartScreen warn when running an unsigned release binary?</strong></summary>
+
+Release binaries built on GitHub Actions are not yet signed with a paid Authenticode EV code-signing certificate. You can verify the `.sha256` checksum from the release page, inspect the CI/release workflow logs, or compile directly from source with `cargo build --release`.
+
+</details>
+
+---
+
+## 🤝 Contributing & Community
+
+Contributions, bug reports, and feature ideas are welcome! Please check out [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), and our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## 📄 License
+
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 AdhaRafi.
