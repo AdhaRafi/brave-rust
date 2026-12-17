@@ -153,6 +153,34 @@
     setTextIfChanged(els.clock, `${hh}:${mm}`);
   }
 
+  function isSafeHttpUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function sanitizeShortcuts(list) {
+    if (!Array.isArray(list)) return [];
+    const cleaned = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const name = typeof item.name === 'string' ? item.name.trim().slice(0, 32) : '';
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!name || !isSafeHttpUrl(url)) continue;
+      const entry = { name, url };
+      if (typeof item.icon === 'string' && BRAND_ICONS[item.icon]) {
+        entry.icon = item.icon;
+      }
+      cleaned.push(entry);
+      if (cleaned.length >= 12) break;
+    }
+    return cleaned;
+  }
+
   function loadShortcuts() {
     if (state.isPrivate) {
       state.shortcuts = DEFAULT_SHORTCUTS.slice();
@@ -161,9 +189,9 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) {
-          state.shortcuts = parsed;
+        const cleaned = sanitizeShortcuts(JSON.parse(raw));
+        if (cleaned.length) {
+          state.shortcuts = cleaned;
           return;
         }
       }
@@ -221,7 +249,9 @@
 
       tile.addEventListener('click', (e) => {
         e.preventDefault();
-        navigateTo(sc.url);
+        if (isSafeHttpUrl(sc.url)) {
+          navigateTo(sc.url);
+        }
       });
 
       frag.appendChild(tile);
@@ -299,12 +329,13 @@
 
   els.shortcutForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const name = els.scName.value.trim();
+    const name = els.scName.value.trim().slice(0, 32);
     let url = els.scUrl.value.trim();
     if (!name || !url) return;
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) {
       url = `https://${url}`;
     }
+    if (!isSafeHttpUrl(url)) return;
     state.shortcuts.push({ name, url });
     saveShortcuts();
     renderShortcuts();

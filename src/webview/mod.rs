@@ -57,7 +57,7 @@ const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
     "--disk-cache-size=20971520 ",
     "--media-cache-size=10485760 ",
     "--enable-features=IntensiveWakeUpThrottling ",
-    "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate"
+    "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
 
 /// Browser-level keyboard shortcuts intercepted from WebView2 controllers or `tao`.
@@ -235,8 +235,14 @@ impl ChildWebView {
                     None => build_not_found_response(),
                 }
             })
+            .with_navigation_handler(|url| is_chrome_ui_url(&url))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| {
-                on_ipc(request.into_body());
+                // Defense-in-depth: only honor Chrome IPC from our exact Chrome UI origin.
+                let origin = request.uri().to_string();
+                if is_chrome_ui_url(&origin) {
+                    on_ipc(request.into_body());
+                }
             });
 
         #[cfg(target_os = "windows")]
@@ -532,25 +538,63 @@ pub fn display_url(raw_url: &str) -> String {
     }
 }
 
-/// Returns `true` if `url` represents the embedded New Tab Page in any protocol form.
+/// Strictly validates that `url` belongs to the embedded Chrome UI origin
+/// (`chrome-ui://app/...`, `chrome-ui://localhost/...`, or Windows WebView2's
+/// `http(s)://chrome-ui.{app,localhost}/...`), rejecting spoofed lookalike domains.
+pub fn is_chrome_ui_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.scheme() {
+        "chrome-ui" => host.eq_ignore_ascii_case("app") || host.eq_ignore_ascii_case("localhost"),
+        "http" | "https" => {
+            host.eq_ignore_ascii_case("chrome-ui.app")
+                || host.eq_ignore_ascii_case("chrome-ui.localhost")
+        }
+        _ => false,
+    }
+}
+
+/// Strictly validates that `url` represents the embedded New Tab Page in any
+/// supported protocol form, rejecting spoofed domains like `brave-ntp.localhost.evil.com`.
 pub fn is_newtab_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower == NEWTAB_URL
-        || lower.starts_with("brave://newtab")
-        || lower.starts_with("brave-ntp://")
-        || lower.starts_with("http://brave-ntp.")
-        || lower.starts_with("https://brave-ntp.")
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.scheme() {
+        "brave" => host.eq_ignore_ascii_case("newtab"),
+        "brave-ntp" => {
+            host.eq_ignore_ascii_case("newtab") || host.eq_ignore_ascii_case("localhost")
+        }
+        "http" | "https" => {
+            host.eq_ignore_ascii_case("brave-ntp.newtab")
+                || host.eq_ignore_ascii_case("brave-ntp.localhost")
+        }
+        _ => false,
+    }
 }
 
 /// Returns `true` for internal UI, New Tab Page, or non-network schemes that
 /// Shields/HTTPS-upgrade/History must never touch.
 pub fn is_internal_or_chrome_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    is_newtab_url(&lower)
-        || lower.starts_with("brave://")
-        || lower.starts_with("chrome-ui://")
-        || lower.starts_with("http://chrome-ui.")
-        || lower.starts_with("https://chrome-ui.")
+    let trimmed = url.trim();
+    if is_newtab_url(trimmed) || is_chrome_ui_url(trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("brave://")
         || lower.starts_with("about:")
         || lower.starts_with("data:")
         || lower.starts_with("blob:")
@@ -600,6 +644,32 @@ mod tests {
             resolve_nav_url("brave://newtab"),
             "http://brave-ntp.newtab/index.html"
         );
+    }
+
+    #[test]
+    fn chrome_ui_and_newtab_origin_checks_reject_spoofed_hosts() {
+        assert!(is_chrome_ui_url("chrome-ui://app/index.html"));
+        assert!(is_chrome_ui_url("http://chrome-ui.app/index.html"));
+        assert!(is_chrome_ui_url("http://chrome-ui.localhost/index.html"));
+        assert!(is_chrome_ui_url("https://chrome-ui.localhost/chrome.js"));
+        assert!(!is_chrome_ui_url("http://chrome-ui.localhost.evil.com/index.html"));
+        assert!(!is_chrome_ui_url("http://chrome-ui.app.evil.com/index.html"));
+        assert!(!is_chrome_ui_url("https://chrome-ui.evil.com/"));
+        assert!(!is_chrome_ui_url("http://chrome-ui.localhost:8080/index.html"));
+        assert!(!is_chrome_ui_url("https://example.com/?next=chrome-ui://app/"));
+        assert!(!is_chrome_ui_url("javascript:alert(1)"));
+
+        assert!(is_newtab_url("brave://newtab"));
+        assert!(is_newtab_url("brave-ntp://newtab/index.html"));
+        assert!(is_newtab_url("http://brave-ntp.newtab/index.html"));
+        assert!(is_newtab_url("https://brave-ntp.localhost/index.html"));
+        assert!(!is_newtab_url("http://brave-ntp.localhost.evil.com/index.html"));
+        assert!(!is_newtab_url("http://brave-ntp.newtab.evil.com/"));
+        assert!(!is_newtab_url("https://brave-ntp.evil.com/"));
+        assert!(!is_newtab_url("http://brave-ntp.newtab:8080/"));
+
+        assert!(!is_internal_or_chrome_url("http://chrome-ui.localhost.evil.com/"));
+        assert!(!is_internal_or_chrome_url("http://brave-ntp.localhost.evil.com/"));
     }
 
     #[test]

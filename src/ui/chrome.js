@@ -371,6 +371,34 @@
 
   /* ==================== INTEGRATED ZERO-WEBVIEW NTP ==================== */
 
+  function isSafeHttpUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function sanitizeShortcuts(list) {
+    if (!Array.isArray(list)) return [];
+    const cleaned = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const name = typeof item.name === 'string' ? item.name.trim().slice(0, 32) : '';
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!name || !isSafeHttpUrl(url)) continue;
+      const entry = { name, url };
+      if (typeof item.icon === 'string' && BRAND_ICONS[item.icon]) {
+        entry.icon = item.icon;
+      }
+      cleaned.push(entry);
+      if (cleaned.length >= 12) break;
+    }
+    return cleaned;
+  }
+
   function loadNtpShortcuts() {
     if (state.isPrivate) {
       state.ntpShortcuts = DEFAULT_SHORTCUTS.slice();
@@ -379,9 +407,9 @@
     try {
       const raw = localStorage.getItem(NTP_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) {
-          state.ntpShortcuts = parsed;
+        const cleaned = sanitizeShortcuts(JSON.parse(raw));
+        if (cleaned.length) {
+          state.ntpShortcuts = cleaned;
           return;
         }
       }
@@ -454,7 +482,9 @@
 
       tile.addEventListener('click', (e) => {
         e.preventDefault();
-        sendIpc({ cmd: 'navigate', input: sc.url });
+        if (isSafeHttpUrl(sc.url)) {
+          sendIpc({ cmd: 'navigate', input: sc.url });
+        }
       });
 
       frag.appendChild(tile);
@@ -493,14 +523,13 @@
     els.ntpShortcutModal.hidden = true;
   }
 
+  const SAFE_FAVICON_DATA_RE = /^data:image\/(png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon)(;charset=[a-z0-9-]+)?(;base64)?,/i;
+
   function isValidFaviconUrl(url) {
     if (!url || typeof url !== 'string') return false;
     const trimmed = url.trim();
-    return (
-      trimmed.startsWith('https://') ||
-      trimmed.startsWith('http://') ||
-      trimmed.startsWith('data:')
-    );
+    if (SAFE_FAVICON_DATA_RE.test(trimmed)) return true;
+    return isSafeHttpUrl(trimmed);
   }
 
   function syncNtpVisibility() {
@@ -1475,12 +1504,13 @@
 
   els.ntpShortcutForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const name = els.ntpScName.value.trim();
+    const name = els.ntpScName.value.trim().slice(0, 32);
     let url = els.ntpScUrl.value.trim();
     if (!name || !url) return;
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) {
       url = `https://${url}`;
     }
+    if (!isSafeHttpUrl(url)) return;
     state.ntpShortcuts.push({ name, url });
     saveNtpShortcuts();
     renderNtpShortcuts();
