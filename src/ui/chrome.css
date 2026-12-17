@@ -223,17 +223,6 @@ a:focus-visible {
   pointer-events: none;
 }
 
-/* Subtle Apple / 21st.dev SVG crystal frost noise grain */
-.chrome-root::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  opacity: 0.035;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-}
-
 /* ==================== POINTER-TRACKED SPECULAR GLASS SHEEN ==================== */
 
 .glass-sheen {
@@ -272,7 +261,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   background: var(--bg-titlebar);
-  backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
+  backdrop-filter: blur(14px) saturate(160%) brightness(1.04);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 18px rgba(0, 0, 0, 0.22);
 }
@@ -426,12 +415,18 @@ a:focus-visible {
   padding: 1px;
 }
 
-.tab-favicon img {
-  width: 14px;
-  height: 14px;
+.tab-favicon img,
+.tab-favicon-img {
+  width: 16px;
+  height: 16px;
   object-fit: contain;
-  border-radius: 2px;
+  border-radius: 3px;
   display: block;
+}
+
+.tab.suspended .tab-favicon-img,
+.tab.unloaded .tab-favicon-img {
+  opacity: 0.6;
 }
 
 .tab-spinner {
@@ -888,8 +883,8 @@ a:focus-visible {
   top: var(--chrome-top-height);
   left: 0;
   right: var(--sidebar-rail-width);
-  background: rgba(16, 18, 32, 0.78);
-  backdrop-filter: blur(28px) saturate(190%);
+  background: rgba(16, 18, 32, 0.80);
+  backdrop-filter: blur(18px) saturate(175%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.44);
   z-index: 25;
@@ -993,6 +988,10 @@ body.panel-open .autocomplete-strip {
   contain: layout style;
 }
 
+body:not(.ntp-active) .ntp-view {
+  display: none !important;
+}
+
 body.panel-open .ntp-view {
   right: calc(var(--sidebar-rail-width) + var(--side-panel-width));
 }
@@ -1043,7 +1042,7 @@ body.panel-open .ntp-view {
   background: var(--glass-fill);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(26px) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   width: fit-content;
 }
 
@@ -1128,7 +1127,7 @@ body.panel-open .ntp-view {
     inset 0 -1px 1px rgba(255, 255, 255, 0.09),
     inset 1px 0 1px rgba(255, 255, 255, 0.16),
     0 10px 24px rgba(0, 0, 0, 0.30);
-  backdrop-filter: blur(24px) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1259,7 +1258,7 @@ body.panel-open .ntp-view {
   );
   border: 1px solid rgba(226, 200, 255, 0.30);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(26px) saturate(195%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
 }
 
 .ntp-private-emblem {
@@ -1316,7 +1315,7 @@ body.panel-open .ntp-view {
     inset 0 -1px 1px rgba(255, 255, 255, 0.10),
     inset 1px 0 1px rgba(255, 255, 255, 0.16),
     0 14px 36px rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(28px) saturate(200%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   transition:
     border-color 160ms var(--ease-out-snappy),
     background-color 160ms var(--ease-out-snappy),
@@ -1440,7 +1439,7 @@ body.panel-open .ntp-view {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.36),
     0 6px 18px rgba(0, 0, 0, 0.26);
-  backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(170%);
   color: rgba(255, 255, 255, 0.92);
   font-size: 12px;
   font-weight: 500;
@@ -1484,10 +1483,10 @@ body.panel-open .ntp-view {
   max-width: calc(100vw - 32px);
   padding: 20px;
   border-radius: 16px;
-  background: rgba(18, 20, 36, 0.82);
+  background: rgba(18, 20, 36, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(18px) saturate(175%);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1571,7 +1570,7 @@ body.private-mode .ntp-modal-card {
   bottom: 0;
   width: var(--side-panel-width);
   background: var(--bg-panel);
-  backdrop-filter: blur(32px) saturate(200%) brightness(1.05);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.05);
   border-left: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.16), -8px 0 28px rgba(0, 0, 0, 0.30);
   display: flex;
@@ -1682,7 +1681,7 @@ body.private-mode .ntp-modal-card {
   bottom: 0;
   width: var(--sidebar-rail-width);
   background: var(--bg-rail);
-  backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
+  backdrop-filter: blur(14px) saturate(160%) brightness(1.04);
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.14);
   display: flex;

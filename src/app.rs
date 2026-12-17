@@ -29,7 +29,6 @@ use crate::webview::{
 };
 
 const MEMORY_SAVER_TICK_INTERVAL: Duration = Duration::from_secs(15);
-const MEMORY_STATS_TICK_INTERVAL: Duration = Duration::from_secs(4);
 const STATS_FLUSH_COALESCE_INTERVAL: Duration = Duration::from_millis(150);
 const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
@@ -71,6 +70,11 @@ pub enum AppEvent {
         tab_id: TabId,
         is_audible: bool,
     },
+    FaviconChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        favicon: Option<String>,
+    },
     ShieldBlocked {
         window_id: WindowId,
         tab_id: TabId,
@@ -90,7 +94,6 @@ pub enum AppEvent {
         shortcut: BrowserShortcut,
     },
     FlushShieldsStats,
-    MemoryStatsTick,
     MemorySaverTick,
 }
 
@@ -510,6 +513,7 @@ impl BrowserApp {
         let p_src = self.proxy.clone();
         let p_hist = self.proxy.clone();
         let p_aud = self.proxy.clone();
+        let p_fav = self.proxy.clone();
         let p_blk = self.proxy.clone();
         let p_https = self.proxy.clone();
         let p_new = self.proxy.clone();
@@ -558,6 +562,13 @@ impl BrowserApp {
                     window_id,
                     tab_id,
                     is_audible,
+                });
+            }),
+            on_favicon_changed: Box::new(move |favicon| {
+                let _ = p_fav.send_event(AppEvent::FaviconChanged {
+                    window_id,
+                    tab_id,
+                    favicon,
                 });
             }),
             on_shield_blocked: Box::new(move |kind| {
@@ -900,6 +911,7 @@ impl BrowserApp {
                     dropped_wv = tab.webview.take().is_some();
                     tab.url = NEWTAB_URL.to_string();
                     tab.title = "New Tab".to_string();
+                    tab.favicon = None;
                     tab.shields_blocked = 0;
                     tab.is_loading = false;
                     tab.is_audible = false;
@@ -936,6 +948,9 @@ impl BrowserApp {
         if let Some(win) = self.windows.get_mut(&window_id) {
             win.autocomplete_height_px = 0;
             if let Some(tab) = win.tab_mut(active_id) {
+                if config::extract_domain(&tab.url) != config::extract_domain(&target_url) {
+                    tab.favicon = None;
+                }
                 tab.url = target_url.clone();
                 tab.shields_blocked = 0;
                 tab.is_loading = true;
@@ -1091,6 +1106,12 @@ impl BrowserApp {
         dirty_windows
     }
 
+    fn any_settings_panel_open(&self) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.side_panel == SidePanelKind::Settings)
+    }
+
     fn run_memory_saver_tick_inner(&mut self, flush_stats: bool) {
         if flush_stats {
             self.flush_pending_stats();
@@ -1098,16 +1119,22 @@ impl BrowserApp {
 
         let (activities, tab_owner) = self.collect_tab_activities();
         let actions = self.memory_saver.evaluate(Instant::now(), &activities);
-        if actions.is_empty() {
-            return;
+        let mut memory_changed = false;
+
+        if !actions.is_empty() {
+            let dirty_windows = self.apply_sleep_actions(actions, &tab_owner);
+            if !dirty_windows.is_empty() {
+                webview::trim_process_tree_memory();
+                for win_id in dirty_windows {
+                    self.push_tabs_updated(win_id);
+                }
+                memory_changed = true;
+            }
         }
 
-        let dirty_windows = self.apply_sleep_actions(actions, &tab_owner);
-        if !dirty_windows.is_empty() {
-            webview::trim_process_tree_memory();
-            for win_id in dirty_windows {
-                self.push_tabs_updated(win_id);
-            }
+        // Only poll process-tree memory on the 15s tick when Settings is open
+        // (or immediately after Memory Saver slept/unloaded tabs) — zero idle CPU!
+        if memory_changed || (flush_stats && self.any_settings_panel_open()) {
             self.push_memory_info();
         }
     }
@@ -1713,6 +1740,7 @@ impl BrowserApp {
                                 tab.is_loading = !webview::is_newtab_url(&url);
                                 if domain_changed {
                                     tab.shields_blocked = 0;
+                                    tab.favicon = None;
                                 }
                                 tab.url = url;
                             }
@@ -1722,9 +1750,17 @@ impl BrowserApp {
                                 if let Some(wv) = &tab.webview {
                                     tab.can_go_back = wv.can_go_back();
                                     tab.can_go_forward = wv.can_go_forward();
+                                    if !webview::is_internal_or_chrome_url(&url) {
+                                        if let Some(fav) = wv.favicon_uri() {
+                                            tab.favicon = Some(fav);
+                                        } else if tab.favicon.is_none() {
+                                            tab.favicon = fallback_favicon_url(&url);
+                                        }
+                                    }
                                 }
                                 if webview::is_newtab_url(&url) {
                                     tab.title = "New Tab".to_string();
+                                    tab.favicon = None;
                                 } else if !is_private && !webview::is_internal_or_chrome_url(&url) {
                                     let title = if tab.title.is_empty() || tab.title == "New Tab" {
                                         config::extract_domain(&url).unwrap_or_else(|| url.clone())
@@ -1765,6 +1801,7 @@ impl BrowserApp {
                         if tab.url != url {
                             if config::extract_domain(&tab.url) != config::extract_domain(&url) {
                                 tab.shields_blocked = 0;
+                                tab.favicon = None;
                             }
                             tab.url = url;
                         }
@@ -1803,6 +1840,29 @@ impl BrowserApp {
                 }
                 self.push_single_tab_updated(window_id, tab_id);
             }
+            AppEvent::FaviconChanged {
+                window_id,
+                tab_id,
+                favicon,
+            } => {
+                let mut changed = false;
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        if !webview::is_internal_or_chrome_url(&tab.url) {
+                            let next = favicon
+                                .filter(|u| is_valid_favicon_url(u))
+                                .or_else(|| tab.favicon.clone());
+                            if tab.favicon != next {
+                                tab.favicon = next;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    self.push_single_tab_updated(window_id, tab_id);
+                }
+            }
             AppEvent::ShieldBlocked {
                 window_id,
                 tab_id,
@@ -1837,9 +1897,6 @@ impl BrowserApp {
             AppEvent::FlushShieldsStats => {
                 self.flush_pending_stats();
             }
-            AppEvent::MemoryStatsTick => {
-                self.push_memory_info();
-            }
             AppEvent::MemorySaverTick => {
                 self.run_memory_saver_tick_inner(true);
             }
@@ -1857,23 +1914,20 @@ pub fn run(config: AppConfig) -> Result<(), String> {
     app.create_window(&event_loop, false, None)?;
 
     // Single lightweight background scheduler handling:
-    // - 150ms coalesced Shields stats flushes (zero busy-wait when idle)
-    // - 4s live process-tree RAM telemetry updates
-    // - 15s periodic Memory Saver ticks
+    // - 150ms coalesced Shields stats flushes (only when dirty; 0 wakes when idle)
+    // - 15s periodic Memory Saver ticks (also refreshes RAM info ONLY if Settings is open)
     let _ = std::thread::Builder::new()
         .name("brave-scheduler".to_string())
         .spawn(move || {
-            let now = Instant::now();
-            let mut next_mem_tick = now + MEMORY_SAVER_TICK_INTERVAL;
-            let mut next_stats_tick = now + MEMORY_STATS_TICK_INTERVAL;
+            let mut next_mem_tick = Instant::now() + MEMORY_SAVER_TICK_INTERVAL;
             let mut pending_flush: Option<Instant> = None;
 
             loop {
                 let now = Instant::now();
-                let mut next_deadline = next_mem_tick.min(next_stats_tick);
-                if let Some(flush_at) = pending_flush {
-                    next_deadline = next_deadline.min(flush_at);
-                }
+                let next_deadline = match pending_flush {
+                    Some(flush_at) => flush_at.min(next_mem_tick),
+                    None => next_mem_tick,
+                };
                 let wait = next_deadline.saturating_duration_since(now);
 
                 match flush_rx.recv_timeout(wait) {
@@ -1890,12 +1944,6 @@ pub fn run(config: AppConfig) -> Result<(), String> {
                 if pending_flush.is_some_and(|deadline| now >= deadline) {
                     pending_flush = None;
                     if proxy.send_event(AppEvent::FlushShieldsStats).is_err() {
-                        break;
-                    }
-                }
-                if now >= next_stats_tick {
-                    next_stats_tick = now + MEMORY_STATS_TICK_INTERVAL;
-                    if proxy.send_event(AppEvent::MemoryStatsTick).is_err() {
                         break;
                     }
                 }
@@ -2010,6 +2058,26 @@ fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShor
     None
 }
 
+fn is_valid_favicon_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("data:")
+}
+
+/// Synthesize a standard `<scheme>://<host>[:port]/favicon.ico` fallback URL
+/// when a site completes loading without publishing an explicit `FaviconUri`.
+fn fallback_favicon_url(page_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(page_url).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return None,
+    }
+    let host = parsed.host_str()?;
+    match parsed.port() {
+        Some(port) => Some(format!("{}://{}:{}/favicon.ico", parsed.scheme(), host, port)),
+        None => Some(format!("{}://{}/favicon.ico", parsed.scheme(), host)),
+    }
+}
+
 /// Compute exact logical Content WebView bounds `(x, y, width, height)` reserving:
 /// - top: `CHROME_TOP_HEIGHT` (76px) + dynamic omnibox autocomplete strip
 /// - right: permanent `SIDEBAR_RAIL_WIDTH` (42px) + `SIDE_PANEL_WIDTH` (320px) when open
@@ -2057,5 +2125,23 @@ mod tests {
             compute_content_bounds(200.0, 50.0, 0, true),
             (0.0, 76.0, 0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn favicon_helpers_validate_and_fallback_cleanly() {
+        assert!(is_valid_favicon_url("https://github.com/favicon.ico"));
+        assert!(is_valid_favicon_url("data:image/png;base64,AAAA"));
+        assert!(!is_valid_favicon_url("javascript:alert(1)"));
+        assert!(!is_valid_favicon_url(""));
+
+        assert_eq!(
+            fallback_favicon_url("https://github.com/brave/adblock-rust"),
+            Some("https://github.com/favicon.ico".to_string())
+        );
+        assert_eq!(
+            fallback_favicon_url("http://localhost:3000/app"),
+            Some("http://localhost:3000/favicon.ico".to_string())
+        );
+        assert_eq!(fallback_favicon_url("brave://newtab"), None);
     }
 }

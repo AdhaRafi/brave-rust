@@ -85,15 +85,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  opacity: 0.035;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-}
-
 [hidden] {
   display: none !important;
 }
@@ -185,7 +176,7 @@ a:focus-visible {
   background: var(--glass-fill);
   border: 1px solid var(--border);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(26px) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   width: fit-content;
 }
 
@@ -268,7 +259,7 @@ a:focus-visible {
     inset 0 -1px 1px rgba(255, 255, 255, 0.09),
     inset 1px 0 1px rgba(255, 255, 255, 0.16),
     0 10px 24px rgba(0, 0, 0, 0.30);
-  backdrop-filter: blur(24px) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -400,7 +391,7 @@ a:focus-visible {
   );
   border: 1px solid var(--border);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(26px) saturate(195%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
 }
 
 .private-emblem {
@@ -454,7 +445,7 @@ a:focus-visible {
     inset 0 1.5px 1px rgba(255, 255, 255, 0.44),
     inset 0 -1px 1px rgba(255, 255, 255, 0.10),
     0 14px 36px rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(28px) saturate(200%) brightness(1.06);
+  backdrop-filter: blur(18px) saturate(175%) brightness(1.06);
   transition:
     border-color 160ms var(--ease-out-snappy),
     background-color 160ms var(--ease-out-snappy),
@@ -549,7 +540,7 @@ a:focus-visible {
   background: var(--glass-fill);
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 18px rgba(0, 0, 0, 0.26);
-  backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(170%);
   color: rgba(255, 255, 255, 0.92);
   font-size: 12px;
   font-weight: 500;
@@ -601,7 +592,7 @@ a:focus-visible {
   background: rgba(18, 20, 36, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: var(--glass-rim-shadow);
-  backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(18px) saturate(175%);
   display: flex;
   flex-direction: column;
   gap: 14px;

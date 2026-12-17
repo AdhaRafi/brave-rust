@@ -33,8 +33,10 @@ pub const PRIVATE_BACKDROP_RGBA: (u8, u8, u8, u8) = (0x24, 0x16, 0x39, 255);
 /// Transparent surface for the Chrome UI WebView so Windows 11 Acrylic glass shows through.
 pub const TRANSPARENT_BACKDROP_RGBA: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
-/// Aggressive low-RAM Chromium/WebView2 flags shared identically across the
-/// single `ICoreWebView2Environment`:
+/// Aggressive low-RAM & low-CPU Chromium/WebView2 flags shared identically across
+/// the single `ICoreWebView2Environment`:
+/// - Keeps native Win32 occlusion active (stops occluded/background painting!)
+/// - Enables `IntensiveWakeUpThrottling` so background tabs throttle JS timers
 /// - Disables BFCache, spare renderer, prerender, MediaRouter, Edge bloat/telemetry
 /// - Caps renderer processes (`--renderer-process-limit=2`) + reuses per-site (`--process-per-site`)
 /// - Optimizes V8 heap/JIT footprint (`--js-flags=--optimize-for-size`)
@@ -54,7 +56,8 @@ const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
     "--js-flags=--optimize-for-size ",
     "--disk-cache-size=20971520 ",
     "--media-cache-size=10485760 ",
-    "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,CalculateNativeWinOcclusion"
+    "--enable-features=IntensiveWakeUpThrottling ",
+    "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate"
 );
 
 /// Browser-level keyboard shortcuts intercepted from WebView2 controllers or `tao`.
@@ -191,6 +194,7 @@ pub struct ContentCallbacks {
     pub on_source_changed: Box<dyn Fn(String) + 'static>,
     pub on_history_changed: Box<dyn Fn(bool, bool) + 'static>,
     pub on_audio_changed: Box<dyn Fn(bool) + 'static>,
+    pub on_favicon_changed: Box<dyn Fn(Option<String>) + 'static>,
     pub on_shield_blocked: Box<dyn Fn(BlockKind) + 'static>,
     pub on_https_upgrade: Box<dyn Fn(String) + 'static>,
     pub on_new_tab_requested: Box<dyn Fn(String) + 'static>,
@@ -343,6 +347,7 @@ impl ChildWebView {
                 move |raw_url| (callbacks.on_source_changed)(display_url(&raw_url)),
                 callbacks.on_history_changed,
                 callbacks.on_audio_changed,
+                callbacks.on_favicon_changed,
             );
             windows::attach_accelerator_hook(&webview, callbacks.on_shortcut);
         }
@@ -354,6 +359,7 @@ impl ChildWebView {
                 callbacks.on_source_changed,
                 callbacks.on_history_changed,
                 callbacks.on_audio_changed,
+                callbacks.on_favicon_changed,
                 callbacks.on_shortcut,
             );
         }
@@ -456,6 +462,18 @@ impl ChildWebView {
         #[cfg(not(target_os = "windows"))]
         {
             false
+        }
+    }
+
+    /// Returns the page's current favicon URI from WebView2, if available.
+    pub fn favicon_uri(&self) -> Option<String> {
+        #[cfg(target_os = "windows")]
+        {
+            windows::favicon_uri(&self.inner)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
         }
     }
 }

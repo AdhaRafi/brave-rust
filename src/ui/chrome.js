@@ -493,10 +493,21 @@
     els.ntpShortcutModal.hidden = true;
   }
 
+  function isValidFaviconUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    return (
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('data:')
+    );
+  }
+
   function syncNtpVisibility() {
     const tab = getActiveTab();
     const shouldShow = !tab || isNewTabUrl(tab.url);
 
+    document.body.classList.toggle('ntp-active', shouldShow);
     if (shouldShow !== state.ntpVisible) {
       state.ntpVisible = shouldShow;
       els.ntpView.hidden = !shouldShow;
@@ -684,29 +695,50 @@
       node.el.title = tooltip;
     }
 
+    const isNtp = isNewTabUrl(tab.url);
+    const faviconUrl = !isNtp && isValidFaviconUrl(tab.favicon) ? tab.favicon.trim() : '';
     const favKey = tab.is_loading
       ? 'loading'
-      : tab.favicon
-        ? `img:${tab.favicon}`
-        : isInternal
-          ? 'lion'
+      : isNtp
+        ? 'lion'
+        : faviconUrl
+          ? `img:${faviconUrl}`
           : 'globe';
     if (node.lastFavKey !== favKey) {
       node.lastFavKey = favKey;
       if (tab.is_loading) {
+        delete node.favWrap.dataset.faviconSrc;
         const spinner = document.createElement('span');
         spinner.className = 'tab-spinner';
         node.favWrap.replaceChildren(spinner);
-      } else if (tab.favicon) {
-        const img = document.createElement('img');
-        img.src = tab.favicon;
-        img.alt = '';
-        img.addEventListener('error', () => {
-          node.favWrap.replaceChildren(createSvg(SVGS.globe));
-        });
-        node.favWrap.replaceChildren(img);
+      } else if (isNtp) {
+        delete node.favWrap.dataset.faviconSrc;
+        node.favWrap.replaceChildren(createSvg(SVGS.lion));
+      } else if (faviconUrl) {
+        if (node.favWrap.dataset.faviconSrc !== faviconUrl) {
+          node.favWrap.dataset.faviconSrc = faviconUrl;
+          const img = document.createElement('img');
+          img.className = 'tab-favicon-img';
+          img.width = 16;
+          img.height = 16;
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          img.src = faviconUrl;
+          img.addEventListener(
+            'error',
+            () => {
+              if (node.favWrap.dataset.faviconSrc === faviconUrl) {
+                delete node.favWrap.dataset.faviconSrc;
+                node.favWrap.replaceChildren(createSvg(SVGS.globe));
+              }
+            },
+            { once: true }
+          );
+          node.favWrap.replaceChildren(img);
+        }
       } else {
-        node.favWrap.replaceChildren(createSvg(isInternal ? SVGS.lion : SVGS.globe));
+        delete node.favWrap.dataset.faviconSrc;
+        node.favWrap.replaceChildren(createSvg(SVGS.globe));
       }
     }
   }

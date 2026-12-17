@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
+use std::rc::Rc;
 
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Settings4, ICoreWebView2Settings5,
-    ICoreWebView2Settings6, ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_22,
+    ICoreWebView2Settings6, ICoreWebView2_15, ICoreWebView2_22, ICoreWebView2_3, ICoreWebView2_8,
     COREWEBVIEW2_COLOR, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -24,21 +25,21 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
 };
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, HistoryChangedEventHandler,
-    IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    SourceChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
 };
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
     DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
 };
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{
     K32EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
     PROCESS_MEMORY_COUNTERS_EX,
@@ -47,18 +48,20 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, ProcessPowerThrottling,
     SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-    PROCESS_VM_READ,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    PROCESS_SET_QUOTA, PROCESS_VM_READ,
 };
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_BOTTOM, HWND_TOP,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    GetWindowLongPtrW, LoadImageW, SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
+    HWND_BOTTOM, HWND_TOP, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WM_SETICON,
     WS_CLIPSIBLINGS,
 };
-use windows_core::{BOOL, HSTRING, Interface, PWSTR};
+use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use crate::shields::{BlockKind, ShieldsEngine};
@@ -126,9 +129,55 @@ pub fn apply_window_polish(window: &Window, is_private: bool) {
             (&border_color as *const u32).cast::<c_void>(),
             std::mem::size_of::<u32>() as u32,
         );
+
+        // Bind embedded EXE icon resource ID 1 explicitly to both ICON_SMALL (16x16)
+        // and ICON_BIG (32x32) so Windows 11 Task Manager & Taskbar never fall back
+        // to the blank default icon on frameless windows.
+        apply_embedded_window_icons(hwnd);
     }
 
     update_window_corners(window, window.is_maximized());
+}
+
+unsafe fn apply_embedded_window_icons(hwnd: HWND) {
+    let Ok(hmodule) = GetModuleHandleW(None) else {
+        return;
+    };
+    let hinst = Some(HINSTANCE(hmodule.0));
+    // Win32 MAKEINTRESOURCEW(1) for the embedded EXE icon resource ID 1.
+    let res_id = PCWSTR(std::ptr::without_provenance(1));
+
+    if let Ok(hicon_sm) = LoadImageW(
+        hinst,
+        res_id,
+        IMAGE_ICON,
+        16,
+        16,
+        LR_DEFAULTCOLOR | LR_SHARED,
+    ) {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
+            Some(LPARAM(hicon_sm.0 as isize)),
+        );
+    }
+
+    if let Ok(hicon_lg) = LoadImageW(
+        hinst,
+        res_id,
+        IMAGE_ICON,
+        32,
+        32,
+        LR_DEFAULTCOLOR | LR_SHARED,
+    ) {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(hicon_lg.0 as isize)),
+        );
+    }
 }
 
 /// Toggle Windows 11 rounded corners (`DWMWCP_ROUND` when restored,
@@ -328,8 +377,9 @@ pub fn trim_process_tree_memory() {
 }
 
 /// Enable or disable Windows EcoQoS (`ProcessPowerThrottling` execution speed
-/// and timer resolution throttling) on the host process when unfocused/minimized.
-/// Safely ignored on older Windows builds that do not support EcoQoS.
+/// and timer resolution throttling) across the host process and descendant
+/// WebView2 processes when unfocused/minimized. Safely ignored on older Windows
+/// builds or protected child processes.
 pub fn set_process_eco_qos(enabled: bool) {
     let mask =
         PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
@@ -338,13 +388,32 @@ pub fn set_process_eco_qos(enabled: bool) {
         ControlMask: mask,
         StateMask: if enabled { mask } else { 0 },
     };
-    unsafe {
-        let _ = SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            (&state as *const PROCESS_POWER_THROTTLING_STATE).cast::<c_void>(),
-            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-        );
+    let state_ptr = (&state as *const PROCESS_POWER_THROTTLING_STATE).cast::<c_void>();
+    let state_size = std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+
+    let current_pid = unsafe { GetCurrentProcessId() };
+    let pids = collect_process_tree_pids();
+    for pid in pids {
+        unsafe {
+            if pid == current_pid {
+                let _ = SetProcessInformation(
+                    GetCurrentProcess(),
+                    ProcessPowerThrottling,
+                    state_ptr,
+                    state_size,
+                );
+                continue;
+            }
+            if let Ok(handle) = OpenProcess(PROCESS_SET_INFORMATION, false, pid) {
+                let _ = SetProcessInformation(
+                    handle,
+                    ProcessPowerThrottling,
+                    state_ptr,
+                    state_size,
+                );
+                let _ = CloseHandle(handle);
+            }
+        }
     }
 }
 
@@ -509,27 +578,42 @@ where
     }
 }
 
+/// Read the current tab's favicon URI from `ICoreWebView2_15::FaviconUri`,
+/// returning `None` if unavailable or empty.
+pub fn favicon_uri(webview: &WebView) -> Option<String> {
+    let core = webview.webview();
+    unsafe { read_favicon_uri(&core) }
+}
+
 /// Attach WebView2 navigation/state observers (`SourceChanged`, `HistoryChanged`,
-/// and `IsDocumentPlayingAudioChanged`) so SPA URL updates, Back/Forward buttons,
-/// and tab audio indicators stay synchronized in real time.
-pub fn attach_content_state_hooks<FSrc, FHist, FAud>(
+/// `IsDocumentPlayingAudioChanged`, and `FaviconChanged`) so SPA URL updates,
+/// Back/Forward buttons, tab audio indicators, and real website favicons stay
+/// synchronized in real time.
+pub fn attach_content_state_hooks<FSrc, FHist, FAud, FFav>(
     webview: &WebView,
     on_source_changed: FSrc,
     on_history_changed: FHist,
     on_audio_changed: FAud,
+    on_favicon_changed: FFav,
 ) where
     FSrc: Fn(String) + 'static,
     FHist: Fn(bool, bool) + 'static,
     FAud: Fn(bool) + 'static,
+    FFav: Fn(Option<String>) + 'static,
 {
     let core = webview.webview();
+    let on_favicon = Rc::new(on_favicon_changed);
 
     unsafe {
+        let on_favicon_src = Rc::clone(&on_favicon);
         let mut src_token: i64 = 0;
         let src_handler = SourceChangedEventHandler::create(Box::new(move |sender, _| {
             if let Some(wv) = sender.as_ref() {
                 if let Some(url) = read_source_url(wv) {
                     on_source_changed(url);
+                }
+                if let Some(fav) = read_favicon_uri(wv) {
+                    on_favicon_src(Some(fav));
                 }
             }
             Ok(())
@@ -564,6 +648,16 @@ pub fn attach_content_state_hooks<FSrc, FHist, FAud>(
                     Ok(())
                 }));
             let _ = wv8.add_IsDocumentPlayingAudioChanged(&audio_handler, &mut audio_token);
+        }
+
+        if let Ok(wv15) = core.cast::<ICoreWebView2_15>() {
+            let mut fav_token: i64 = 0;
+            let fav_handler = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                let uri = sender.as_ref().and_then(|wv| read_favicon_uri(wv));
+                on_favicon(uri);
+                Ok(())
+            }));
+            let _ = wv15.add_FaviconChanged(&fav_handler, &mut fav_token);
         }
     }
 }
@@ -651,6 +745,19 @@ unsafe fn read_source_url(webview: &ICoreWebView2) -> Option<String> {
     let mut pwstr = PWSTR::null();
     webview.Source(&mut pwstr).ok()?;
     Some(take_pwstr(pwstr))
+}
+
+unsafe fn read_favicon_uri(webview: &ICoreWebView2) -> Option<String> {
+    let wv15 = webview.cast::<ICoreWebView2_15>().ok()?;
+    let mut pwstr = PWSTR::null();
+    wv15.FaviconUri(&mut pwstr).ok()?;
+    let uri = take_pwstr(pwstr);
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn map_resource_context(ctx: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {

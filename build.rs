@@ -13,6 +13,7 @@ fn main() {
     }
 
     let Some(rc_path) = find_rc_exe() else {
+        println!("cargo:warning=Windows SDK rc.exe not found; skipping brave_rust.ico & version resource embedding");
         return;
     };
 
@@ -22,27 +23,72 @@ fn main() {
     let res_file = out_dir.join("brave_rust.res");
 
     let ico_bytes = build_ico(&[16, 32, 48, 64]);
-    if fs::write(&ico_path, ico_bytes).is_err() {
+    if let Err(err) = fs::write(&ico_path, ico_bytes) {
+        println!("cargo:warning=failed writing brave_rust.ico: {err}");
         return;
     }
 
     // Use forward slashes in `.rc` so rc.exe parses paths cleanly on Windows.
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
-    let rc_content = format!("1 ICON \"{ico_escaped}\"\n");
-    if fs::write(&rc_file, rc_content).is_err() {
+    let rc_content = format!(
+        r#"1 ICON "{ico_escaped}"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "AdhaRafi"
+            VALUE "FileDescription", "Brave Rust"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "brave-rust"
+            VALUE "OriginalFilename", "brave-rust.exe"
+            VALUE "ProductName", "Brave Rust"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+"#
+    );
+    if let Err(err) = fs::write(&rc_file, rc_content) {
+        println!("cargo:warning=failed writing brave_rust.rc: {err}");
         return;
     }
 
-    let status = Command::new(&rc_path)
+    match Command::new(&rc_path)
         .arg("/nologo")
         .arg("/fo")
         .arg(&res_file)
         .arg(&rc_file)
-        .status();
-
-    if let Ok(s) = status {
-        if s.success() && res_file.exists() {
+        .output()
+    {
+        Ok(out) if out.status.success() && res_file.exists() => {
             println!("cargo:rustc-link-arg-bins={}", res_file.display());
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            println!(
+                "cargo:warning=rc.exe failed ({}): {} {}",
+                out.status,
+                stdout.trim(),
+                stderr.trim()
+            );
+        }
+        Err(err) => {
+            println!("cargo:warning=failed executing rc.exe ({}): {err}", rc_path.display());
         }
     }
 }
