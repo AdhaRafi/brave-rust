@@ -32,6 +32,41 @@ Clicking the toolbar `🍃 Eco` pill (or **Free RAM Now** in Settings) immediate
 
 ---
 
+## What Was Built (Engineering & Optimization Log)
+
+Everything implemented, optimized, and live-verified across five engineering phases:
+
+- [x] **Phase 1 — Core Browser & Brave Shields MVP**
+  - Multi-window `tao` + `wry` Windows shell with deterministic `WS_CLIPSIBLINGS` child HWND z-order and zero layout clipping.
+  - Native WebView2 `WebResourceRequested` COM interception wired to Brave's **`adblock-rust 0.13`** engine (returning empty `204 No Content` responses with real-time per-tab & global counters).
+  - Bundled offline starter ad/tracker blocklist + asynchronous 24h **EasyList & EasyPrivacy** updater persisted to a fast-loading binary `adblock.dat` cache, plus automatic **HTTP → HTTPS** upgrades (skipping localhost/LAN).
+  - Local SQLite persistence for bookmarks, history, frequency/recency-ranked omnibox autocomplete, per-site Shields exceptions, stats, and settings.
+  - **Private Mode** (`Ctrl+Shift+N`, WebView2 `InPrivate` profile) with strictly **zero SQLite writes**, plus `--portable` (`./data`) and standard (`%LOCALAPPDATA%\brave-rust`) storage modes.
+
+- [x] **Phase 2 — Authentic Brave UI & Binary/SQLite Optimization**
+  - Authentic **Brave Dark** (`#17171f` / `#26262f` / `#1b1b22` + `#fb542b` orange) and **Brave Private Purple** (`#241639` / `#33204f` + `#a37cf0`) frameless custom titlebar, toolbar, omnibox with domain highlight + embedded bookmark ribbon, and docked `320px` side panels (**Shields**, **Bookmarks**, **History**, **Settings**).
+  - Zero-flicker WebView2 dark backdrops (`SetDefaultBackgroundColor`) and native **Windows 11 DWM** rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`) + dark hairline border (`DWMWA_BORDER_COLOR`).
+  - Release binary trimmed to **`4.10 MB`** using `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, trimmed crate defaults, and Windows SChannel OS roots (`ureq` `native-tls-no-default`, dropping `webpki-root-certs`).
+  - SQLite tuned with `WAL`, `synchronous = NORMAL`, `temp_store = MEMORY`, `4 MB` cache cap, `16 MB` mmap, covering indexes, and `prepare_cached` statements.
+  - Switched `adblock-rust` parsing to `RuleTypes::NetworkOnly` (`~50%` smaller filter RAM & `.dat` footprint), zero-alloc HTTP/HTTPS request hot path, and `150ms` coalesced stats/IPC batching.
+
+- [x] **Phase 3 — Extreme RAM & Process-Count Cut (`20 procs / 1,149.6 MB → 8 procs / 117.6 MB`)**
+  - **Zero-WebView Integrated NTP (`#ntp-view`)**: embedded directly inside Chrome UI so opening New Tabs allocates **0 extra WebView2 controllers, 0 processes, and 0 MB RAM**.
+  - Single shared `ICoreWebView2Environment` across Chrome UI, Normal, and InPrivate views (preventing duplicate browser/GPU/network process trees).
+  - Tuned Chromium flags: disabled `BackForwardCache`, `SpareRendererForSitePerProcess`, `Prerender2`, `OptimizationHints`, `MediaRouter`, and Edge UI overlays; enforced `--renderer-process-limit=2`, `--process-per-site`, `--js-flags=--optimize-for-size`, and capped disk/media caches.
+  - Aggressive-smart **Hybrid Memory Saver**: `60s` idle → native `ICoreWebView2_3::TrySuspend` + `MemoryUsageLevel::Low`; `5m` idle or `>4` live content tabs (LRU) → full WebView drop (`0 MB`, recreated on click), while protecting active, audio-playing (`IsDocumentPlayingAudio`), pinned, and internal tabs.
+  - Added Win32 process-tree telemetry (`CreateToolhelp32Snapshot` + `K32GetProcessMemoryInfo`), live toolbar `🍃 Eco` RAM pill, one-click **Free RAM Now** (`K32EmptyWorkingSet`), and automatic Windows **EcoQoS** (`ProcessPowerThrottling`) when unfocused.
+
+- [x] **Phase 4 — Exact Brave Lion Identity & Polish**
+  - Replaced placeholder icons with a pixel-accurate symmetric cubic-Bezier **Brave Lion SVG** (`99.58%` IoU) across the tab favicon, toolbar Shields button (with grayscale `shields-down` state), Shields panel header, and NTP brand.
+  - Built a zero-dependency pure-Rust 4×4 supersampled **multi-res `.ico` (`64 / 48 / 32 / 16px`)** embedded directly into `brave-rust.exe` via `build.rs` + `rc.exe` and applied to every `tao` window so Task Manager, Taskbar, Explorer, and Alt-Tab display the crisp transparent Brave Lion icon.
+
+- [x] **Phase 5 — Automated & Live Windows Verification**
+  - **`40 / 40` unit tests passing** (`cargo test`) and **`0` clippy warnings** (`cargo clippy --all-targets -- -D warnings`).
+  - Live Windows 11 `--portable` smoke testing & multi-site benchmarks caught and resolved real-world defects prior to release (including a `ureq 3` release-mode `TlsProvider::NativeTls` startup panic and an `<input>:focus-visible` CSS specificity bug inside rounded pills), verified clean exit with **0 orphan processes**.
+
+---
+
 ## Performance & Memory Benchmarks
 
 Measured on Windows 11 (125% DPI, `1600×1025` client) using `target\release\brave-rust.exe --portable` with full compiled EasyList + EasyPrivacy `NetworkOnly` filter engine loaded:
