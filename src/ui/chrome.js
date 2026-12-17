@@ -425,7 +425,7 @@
       tile.title = sc.url;
 
       const box = document.createElement('div');
-      box.className = 'ntp-tile-box';
+      box.className = 'ntp-tile-box glass-sheen';
       const iconKey = detectShortcutIcon(sc);
       box.appendChild(createSvg(BRAND_ICONS[iconKey] || BRAND_ICONS.default));
 
@@ -467,7 +467,7 @@
       addTile.setAttribute('aria-label', 'Add top site');
 
       const box = document.createElement('div');
-      box.className = 'ntp-tile-box';
+      box.className = 'ntp-tile-box glass-sheen';
       box.textContent = '+';
 
       const label = document.createElement('span');
@@ -1675,6 +1675,22 @@
       sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
     }
   });
+
+  // Delegated pointer-tracked specular glass sheen (0% CPU when pointer is idle)
+  document.addEventListener(
+    'pointermove',
+    (e) => {
+      const target = e.target.closest('.glass-sheen');
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const mx = (((e.clientX - rect.left) / rect.width) * 100).toFixed(1);
+      const my = (((e.clientY - rect.top) / rect.height) * 100).toFixed(1);
+      target.style.setProperty('--mx', `${mx}%`);
+      target.style.setProperty('--my', `${my}%`);
+    },
+    { passive: true }
+  );
 
   document.addEventListener('DOMContentLoaded', () => {
     loadNtpShortcuts();
