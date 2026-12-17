@@ -54,6 +54,12 @@
   --radius-md: 10px;
   --radius-pill: 999px;
 
+  /* Smooth 60fps GPU-Composited Motion Tokens */
+  --ease-out-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+
   --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Code', 'Consolas', monospace;
 }
@@ -247,7 +253,27 @@ a:focus-visible {
   color: var(--text-secondary);
   cursor: pointer;
   contain: layout style;
-  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease, opacity 120ms ease;
+  transition:
+    background-color 140ms var(--ease-out-snappy),
+    color 140ms var(--ease-out-snappy),
+    border-color 140ms var(--ease-out-snappy),
+    box-shadow 140ms var(--ease-out-snappy),
+    opacity var(--dur-med) var(--ease-out-snappy);
+}
+
+.tab.tab-enter {
+  animation: tabEnter 150ms var(--ease-out-snappy) both;
+}
+
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .tab:hover {
@@ -367,22 +393,33 @@ a:focus-visible {
   color: var(--text-muted);
   flex-shrink: 0;
   opacity: 0;
-  transition: background-color 100ms ease, color 100ms ease, opacity 100ms ease;
+  transform: scale(0.88);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    color var(--dur-fast) var(--ease-out-snappy),
+    opacity var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .tab.active .tab-close {
   opacity: 0.72;
+  transform: scale(1);
 }
 
 .tab:hover .tab-close,
 .tab.active:hover .tab-close,
 .tab-close:focus-visible {
   opacity: 1;
+  transform: scale(1);
 }
 
 .tab-close:hover {
   background: rgba(255, 255, 255, 0.14);
   color: var(--text-primary);
+}
+
+.tab-close:active {
+  transform: scale(0.86);
 }
 
 .new-tab-btn {
@@ -412,12 +449,23 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  transition: background-color 90ms ease, color 90ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    color var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .win-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
+}
+
+.win-btn:active svg {
+  transform: scale(0.9);
+}
+
+.win-btn svg {
+  transition: transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .win-btn-close:hover {
@@ -452,12 +500,20 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  transition: background-color 90ms ease, color 90ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    color var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy),
+    box-shadow var(--dur-med) var(--ease-out-snappy);
 }
 
 .icon-btn:hover:not(:disabled) {
   background: var(--bg-surface-hover);
   color: var(--text-primary);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
 
 .icon-btn:disabled {
@@ -470,9 +526,34 @@ a:focus-visible {
   color: var(--text-primary);
 }
 
+#icon-reload.spin-once {
+  animation: reloadSpin 360ms var(--ease-out-snappy) both;
+}
+
+@keyframes reloadSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .eco-ram-btn.freed {
   color: var(--success);
   background: var(--success-soft);
+  animation: ecoPulse 480ms var(--ease-out-snappy) both;
+}
+
+@keyframes ecoPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45);
+    transform: scale(0.94);
+  }
+  45% {
+    box-shadow: 0 0 0 6px rgba(52, 211, 153, 0);
+    transform: scale(1.06);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+    transform: scale(1);
+  }
 }
 
 /* Authentic Brave Omnibox Pill */
@@ -488,7 +569,10 @@ a:focus-visible {
   border-radius: 15px;
   background: var(--bg-input);
   border: 1px solid rgba(255, 255, 255, 0.06);
-  transition: border-color 110ms ease, background-color 110ms ease, box-shadow 110ms ease;
+  transition:
+    border-color 160ms var(--ease-out-snappy),
+    background-color 160ms var(--ease-out-snappy),
+    box-shadow 160ms var(--ease-out-snappy);
 }
 
 .omnibox-wrap:hover {
@@ -589,12 +673,19 @@ a:focus-visible {
   justify-content: center;
   color: var(--text-muted);
   flex-shrink: 0;
-  transition: background-color 90ms ease, color 90ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    color var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .omnibox-bookmark:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
+}
+
+.omnibox-bookmark:active {
+  transform: scale(0.92);
 }
 
 .omnibox-bookmark.bookmarked {
@@ -605,6 +696,16 @@ a:focus-visible {
   fill: var(--accent);
 }
 
+.omnibox-bookmark.star-pop svg {
+  animation: starPop 240ms var(--ease-spring) both;
+}
+
+@keyframes starPop {
+  0% { transform: scale(0.8); }
+  55% { transform: scale(1.24); }
+  100% { transform: scale(1); }
+}
+
 .shields-btn {
   position: relative;
   width: 26px;
@@ -613,11 +714,18 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 90ms ease, opacity 110ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    opacity var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .shields-btn:hover {
   background: rgba(255, 255, 255, 0.09);
+}
+
+.shields-btn:active {
+  transform: scale(0.92);
 }
 
 .shields-btn.active {
@@ -627,6 +735,11 @@ a:focus-visible {
 .shields-lion {
   width: 16px;
   height: 18px;
+  transition: transform 140ms var(--ease-out-snappy), filter var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+
+.shields-btn:hover .shields-lion {
+  transform: scale(1.07);
 }
 
 .shields-btn.shields-down .shields-lion {
@@ -650,6 +763,16 @@ a:focus-visible {
   text-align: center;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 1.5px var(--bg-input);
+}
+
+.shields-badge.badge-pop {
+  animation: badgePop 240ms var(--ease-spring) both;
+}
+
+@keyframes badgePop {
+  0% { transform: scale(0.75); }
+  55% { transform: scale(1.28); }
+  100% { transform: scale(1); }
 }
 
 .shields-btn.shields-down .shields-badge {
@@ -682,6 +805,21 @@ body.panel-open .autocomplete-strip {
   max-width: 780px;
 }
 
+.autocomplete-list.dropdown-enter {
+  animation: dropdownEnter var(--dur-fast) var(--ease-out-snappy) both;
+}
+
+@keyframes dropdownEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .ac-item {
   height: 36px;
   padding: 0 12px;
@@ -691,6 +829,7 @@ body.panel-open .autocomplete-strip {
   gap: 10px;
   cursor: pointer;
   color: var(--text-primary);
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), box-shadow var(--dur-fast) var(--ease-out-snappy);
 }
 
 .ac-item:hover,
@@ -749,6 +888,21 @@ body.panel-open .autocomplete-strip {
   background-color: #12131c;
   background-image: var(--ntp-backdrop);
   contain: layout style;
+}
+
+.ntp-view.ntp-reveal .ntp-shell {
+  animation: ntpReveal var(--dur-med) var(--ease-out-snappy) both;
+}
+
+@keyframes ntpReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 body.panel-open .ntp-view {
@@ -855,13 +1009,22 @@ body.panel-open .ntp-view {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 110ms ease, border-color 110ms ease, transform 120ms ease;
+  transition:
+    background-color 160ms var(--ease-out-snappy),
+    border-color 160ms var(--ease-out-snappy),
+    box-shadow 160ms var(--ease-out-snappy),
+    transform 160ms var(--ease-out-snappy);
 }
 
 .ntp-tile:hover .ntp-tile-box {
   background: var(--ntp-tile-hover);
   border-color: var(--ntp-border-hover);
-  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+  transform: translateY(-3px) scale(1.02);
+}
+
+.ntp-tile:active .ntp-tile-box {
+  transform: translateY(-1px) scale(0.98);
 }
 
 .ntp-tile-icon {
@@ -1004,7 +1167,10 @@ body.panel-open .ntp-view {
   background: var(--ntp-search-bg);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 160ms var(--ease-out-snappy),
+    background-color 160ms var(--ease-out-snappy),
+    box-shadow 160ms var(--ease-out-snappy);
 }
 
 .ntp-search-form:hover {
@@ -1092,13 +1258,24 @@ body.panel-open .ntp-view {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  transition:
+    background-color 140ms var(--ease-out-snappy),
+    border-color 140ms var(--ease-out-snappy),
+    color 140ms var(--ease-out-snappy),
+    transform 140ms var(--ease-out-snappy),
+    box-shadow 140ms var(--ease-out-snappy);
 }
 
 .ntp-customize-btn:hover {
   background: rgba(38, 40, 52, 0.88);
   border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+.ntp-customize-btn:active {
+  transform: translateY(0) scale(0.96);
 }
 
 /* Modal */
@@ -1210,6 +1387,21 @@ body.private-mode .ntp-modal-card {
   contain: layout style;
 }
 
+.side-panel.panel-slide-in {
+  animation: panelSlideIn 160ms var(--ease-out-snappy) both;
+}
+
+@keyframes panelSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .panel-header {
   height: 44px;
   padding: 0 12px 0 14px;
@@ -1259,11 +1451,27 @@ body.private-mode .ntp-modal-card {
   gap: 10px;
 }
 
+.panel-view.view-fade-in {
+  animation: viewFadeIn 130ms var(--ease-out-snappy) both;
+}
+
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   padding: 12px;
+  transition: border-color var(--dur-fast) var(--ease-out-snappy), background-color var(--dur-fast) var(--ease-out-snappy);
 }
 
 .label-xs {
@@ -1347,7 +1555,11 @@ body.private-mode .ntp-modal-card {
   background: rgba(255, 255, 255, 0.16);
   position: relative;
   flex-shrink: 0;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-med) var(--ease-out-snappy), transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.toggle-switch:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .toggle-switch[aria-checked="true"] {
@@ -1367,7 +1579,7 @@ body.private-mode .ntp-modal-card {
   height: 20px;
   border-radius: 50%;
   background: #ffffff;
-  transition: transform 120ms ease;
+  transition: transform var(--dur-med) var(--ease-spring);
 }
 
 .toggle-switch[aria-checked="true"] .toggle-knob {
@@ -1388,7 +1600,7 @@ body.private-mode .ntp-modal-card {
   height: 16px;
   border-radius: 50%;
   background: #ffffff;
-  transition: transform 120ms ease;
+  transition: transform var(--dur-med) var(--ease-spring);
 }
 
 .toggle-sm[aria-checked="true"]::after {
@@ -1632,11 +1844,17 @@ body.private-mode .ntp-modal-card {
   border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
-  transition: background-color 90ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .list-item:hover {
   background: var(--bg-card);
+}
+
+.list-item:active {
+  transform: scale(0.985);
 }
 
 .list-item-main {
@@ -1779,12 +1997,20 @@ body.private-mode .ntp-modal-card {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    border-color var(--dur-fast) var(--ease-out-snappy),
+    color var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
 }
 
 .btn-eco-action:hover {
   background: rgba(52, 211, 153, 0.24);
   border-color: var(--success);
+}
+
+.btn-eco-action:active {
+  transform: scale(0.97);
 }
 
 .path-label {
@@ -1803,4 +2029,15 @@ body.private-mode .ntp-modal-card {
   color: var(--text-secondary);
   word-break: break-all;
   user-select: text;
+}
+
+/* Honor OS Reduced Motion Preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

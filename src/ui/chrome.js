@@ -58,6 +58,11 @@
   let lastFormattedUrl = null;
   let lastIsMaximized = null;
   let lastMemCounts = '';
+  let lastActiveTabBlocked = null;
+  let lastActiveTabIdForBadge = null;
+  let lastBookmarkedState = null;
+  let lastRenderedPanel = 'none';
+  let hasInitialTabsRendered = false;
 
   let acDebounceTimer = null;
   let historyDebounceTimer = null;
@@ -172,6 +177,20 @@
     if (el) {
       el.toggleAttribute('hidden', Boolean(hide));
     }
+  }
+
+  function triggerAnimClass(el, className) {
+    if (!el) return;
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    el.addEventListener(
+      'animationend',
+      () => {
+        el.classList.remove(className);
+      },
+      { once: true }
+    );
   }
 
   function sendIpc(cmd) {
@@ -431,6 +450,7 @@
       els.ntpView.hidden = !shouldShow;
 
       if (shouldShow) {
+        triggerAnimClass(els.ntpView, 'ntp-reveal');
         renderNtpStats();
         renderNtpClock();
         if (!ntpClockTimer) {
@@ -654,6 +674,9 @@
       if (!node) {
         node = createTabNode(tab);
         tabNodes.set(tab.id, node);
+        if (hasInitialTabsRendered) {
+          triggerAnimClass(node.el, 'tab-enter');
+        }
       }
       patchTabNode(node, tab, isActive);
 
@@ -678,6 +701,7 @@
       setTextIfChanged(els.memUnloadedCount, unloadedCount);
     }
 
+    hasInitialTabsRendered = true;
     syncNtpVisibility();
   }
 
@@ -792,17 +816,33 @@
     els.btnBookmarkStar.classList.toggle('bookmarked', state.isCurrentBookmarked);
     els.btnBookmarkStar.setAttribute('aria-pressed', String(state.isCurrentBookmarked));
     els.btnBookmarkStar.title = state.isCurrentBookmarked ? 'Remove bookmark' : 'Bookmark this page';
+    if (
+      canBookmark &&
+      lastBookmarkedState === false &&
+      state.isCurrentBookmarked === true &&
+      tab &&
+      tab.id === lastActiveTabIdForBadge
+    ) {
+      triggerAnimClass(els.btnBookmarkStar, 'star-pop');
+    }
+    lastBookmarkedState = state.isCurrentBookmarked;
 
     const shieldsEnabled = tab ? tab.shields_enabled !== false : true;
     const blockedCount = tab ? Number(tab.shields_blocked) || 0 : 0;
+    const activeId = tab ? tab.id : null;
     els.btnShields.classList.toggle('shields-down', !shieldsEnabled);
     els.btnShields.classList.toggle('active', state.sidePanel === 'shields');
     if (blockedCount > 0) {
       els.shieldsBadge.hidden = false;
       setTextIfChanged(els.shieldsBadge, blockedCount > 99 ? '99+' : blockedCount);
+      if (activeId === lastActiveTabIdForBadge && lastActiveTabBlocked !== null && blockedCount > lastActiveTabBlocked) {
+        triggerAnimClass(els.shieldsBadge, 'badge-pop');
+      }
     } else {
       els.shieldsBadge.hidden = true;
     }
+    lastActiveTabIdForBadge = activeId;
+    lastActiveTabBlocked = blockedCount;
 
     if (document.activeElement !== els.bookmarkAddTitle && tab) {
       const nextBmTitle = tab.title || '';
@@ -815,9 +855,15 @@
   function renderSidePanel() {
     const panel = state.sidePanel || 'none';
     const isOpen = panel !== 'none';
+    const wasClosed = lastRenderedPanel === 'none';
+    const panelChanged = panel !== lastRenderedPanel;
+    lastRenderedPanel = panel;
 
     document.body.classList.toggle('panel-open', isOpen);
     els.sidePanel.hidden = !isOpen;
+    if (isOpen && wasClosed) {
+      triggerAnimClass(els.sidePanel, 'panel-slide-in');
+    }
     els.btnShields.classList.toggle('active', panel === 'shields');
 
     for (const btn of els.panelToggles) {
@@ -830,6 +876,16 @@
     els.viewBookmarks.hidden = panel !== 'bookmarks';
     els.viewHistory.hidden = panel !== 'history';
     els.viewSettings.hidden = panel !== 'settings';
+
+    const viewMap = {
+      shields: els.viewShields,
+      bookmarks: els.viewBookmarks,
+      history: els.viewHistory,
+      settings: els.viewSettings,
+    };
+    if (isOpen && panelChanged && viewMap[panel]) {
+      triggerAnimClass(viewMap[panel], 'view-fade-in');
+    }
 
     const meta = {
       shields: { title: 'Brave Shields', icon: SVGS.lion },
@@ -1075,10 +1131,14 @@
       frag.appendChild(li);
     });
 
+    const wasClosed = !state.autocomplete.open;
     els.autocompleteList.replaceChildren(frag);
     els.autocompleteStrip.hidden = false;
     els.omnibox.setAttribute('aria-expanded', 'true');
     state.autocomplete.open = true;
+    if (wasClosed) {
+      triggerAnimClass(els.autocompleteList, 'dropdown-enter');
+    }
 
     const measuredHeight = Math.ceil(els.autocompleteStrip.getBoundingClientRect().height);
     emitAutocompleteHeight(measuredHeight || items.length * 36 + 14);
@@ -1263,7 +1323,12 @@
   els.btnForward.addEventListener('click', () => sendIpc({ cmd: 'go_forward' }));
   els.btnReload.addEventListener('click', () => {
     const tab = getActiveTab();
-    sendIpc({ cmd: tab && tab.is_loading ? 'stop_loading' : 'reload' });
+    if (tab && tab.is_loading) {
+      sendIpc({ cmd: 'stop_loading' });
+    } else {
+      triggerAnimClass(els.iconReload, 'spin-once');
+      sendIpc({ cmd: 'reload' });
+    }
   });
 
   els.btnBookmarkStar.addEventListener('click', () => {

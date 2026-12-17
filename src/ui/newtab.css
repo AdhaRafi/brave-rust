@@ -23,6 +23,11 @@
   --accent-soft: rgba(251, 84, 43, 0.22);
   --accent-ring: rgba(251, 84, 43, 0.48);
 
+  --ease-out-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+
   --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 
@@ -97,6 +102,18 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   padding: 28px 36px 22px;
+  animation: ntpReveal var(--dur-med) var(--ease-out-snappy) both;
+}
+
+@keyframes ntpReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ntp-topbar {
@@ -189,13 +206,22 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 110ms ease, border-color 110ms ease, transform 120ms ease;
+  transition:
+    background-color 160ms var(--ease-out-snappy),
+    border-color 160ms var(--ease-out-snappy),
+    box-shadow 160ms var(--ease-out-snappy),
+    transform 160ms var(--ease-out-snappy);
 }
 
 .shortcut-tile:hover .shortcut-box {
   background: var(--tile-bg-hover);
   border-color: var(--border-hover);
-  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+  transform: translateY(-3px) scale(1.02);
+}
+
+.shortcut-tile:active .shortcut-box {
+  transform: translateY(-1px) scale(0.98);
 }
 
 .tile-icon {
@@ -343,7 +369,10 @@ a:focus-visible {
   background: var(--search-bg);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 160ms var(--ease-out-snappy),
+    background-color 160ms var(--ease-out-snappy),
+    box-shadow 160ms var(--ease-out-snappy);
 }
 
 .search-form:hover {
@@ -432,13 +461,24 @@ a:focus-visible {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  transition:
+    background-color 140ms var(--ease-out-snappy),
+    border-color 140ms var(--ease-out-snappy),
+    color 140ms var(--ease-out-snappy),
+    transform 140ms var(--ease-out-snappy),
+    box-shadow 140ms var(--ease-out-snappy);
 }
 
 .customize-btn:hover {
   background: rgba(38, 40, 52, 0.88);
   border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+.customize-btn:active {
+  transform: translateY(0) scale(0.96);
 }
 
 .customize-btn svg {
@@ -538,4 +578,14 @@ body.private-mode .modal-card {
 
 .btn-solid:hover {
   background: var(--accent-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
