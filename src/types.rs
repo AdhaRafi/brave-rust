@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Shared layout constants so Chrome UI and native WebView2 child bounds never overlap.
 pub const CHROME_TOP_HEIGHT: u32 = 76;
 pub const SIDE_PANEL_WIDTH: u32 = 320;
+pub const SIDEBAR_RAIL_WIDTH: u32 = 42;
 pub const NEWTAB_URL: &str = "brave://newtab";
 pub const CHROME_UI_ORIGIN: &str = "chrome-ui://app/index.html";
 
@@ -74,9 +75,9 @@ pub struct AutocompleteSuggestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", content = "url_template", rename_all = "snake_case")]
 pub enum SearchEngine {
-    #[default]
     Brave,
     DuckDuckGo,
+    #[default]
     Google,
     Custom(String),
 }
@@ -108,7 +109,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            search_engine: SearchEngine::Brave,
+            search_engine: SearchEngine::Google,
             https_upgrade_enabled: true,
             shields_enabled_default: true,
             memory_saver_enabled: true,

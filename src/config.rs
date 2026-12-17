@@ -70,7 +70,7 @@ impl AppConfig {
     }
 }
 
-/// Build a search URL for the selected search engine (default: Brave Search).
+/// Build a search URL for the selected search engine (default: Google Search).
 pub fn build_search_url(query: &str, engine: &SearchEngine) -> String {
     let encoded: String = form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
     match engine {
@@ -477,7 +477,8 @@ mod tests {
 
     #[test]
     fn normalize_urls_and_searches() {
-        let engine = SearchEngine::Brave;
+        let engine = SearchEngine::default();
+        assert_eq!(engine, SearchEngine::Google);
         assert_eq!(normalize_omnibox_input("", &engine), NEWTAB_URL);
         assert_eq!(
             normalize_omnibox_input("brave://newtab", &engine),
@@ -497,11 +498,11 @@ mod tests {
         );
         assert_eq!(
             normalize_omnibox_input("rust webview2 tutorial", &engine),
-            "https://search.brave.com/search?q=rust+webview2+tutorial"
+            "https://www.google.com/search?q=rust+webview2+tutorial"
         );
         assert_eq!(
             normalize_omnibox_input("singleword", &engine),
-            "https://search.brave.com/search?q=singleword"
+            "https://www.google.com/search?q=singleword"
         );
     }
 

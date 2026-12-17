@@ -30,9 +30,12 @@ use webview2_com::{
 };
 use windows::Win32::Foundation::{CloseHandle, HWND};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
 };
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -68,9 +71,12 @@ const DWM_BORDER_PRIVATE: u32 = 0x0075_2F4B;
 
 const BYTES_PER_MIB: f32 = 1024.0 * 1024.0;
 
-/// Apply native Windows 11 DWM polish to the frameless browser window:
-/// dark mode, rounded corners, and a crisp hairline border matching Brave Dark/Private.
-/// Safely ignored on Windows 10 where corner/border attributes are unsupported.
+/// Apply native Windows 11 DWM glass & polish to the frameless browser window:
+/// - Immersive dark mode (so Acrylic/Mica renders dark frosted glass)
+/// - Full-client glass frame (`DwmExtendFrameIntoClientArea` with `-1` margins)
+/// - Frosted Acrylic system backdrop (`DWMSBT_TRANSIENTWINDOW`, falling back to
+///   `DWMSBT_MAINWINDOW` Mica on older Win11 builds, gracefully ignored on Win10)
+/// - Rounded corners and a crisp hairline border matching Brave Dark/Private
 pub fn apply_window_polish(window: &Window, is_private: bool) {
     let hwnd = HWND(window.hwnd() as *mut c_void);
     unsafe {
@@ -81,6 +87,33 @@ pub fn apply_window_polish(window: &Window, is_private: bool) {
             (&dark as *const BOOL).cast::<c_void>(),
             std::mem::size_of::<BOOL>() as u32,
         );
+
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+        // Prefer Windows 11 frosted Acrylic (`DWMSBT_TRANSIENTWINDOW`), falling back to Mica.
+        let acrylic = DWMSBT_TRANSIENTWINDOW;
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&acrylic as *const DWM_SYSTEMBACKDROP_TYPE).cast::<c_void>(),
+            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        )
+        .is_err()
+        {
+            let mica = DWMSBT_MAINWINDOW;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&mica as *const DWM_SYSTEMBACKDROP_TYPE).cast::<c_void>(),
+                std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+            );
+        }
 
         let border_color: u32 = if is_private {
             DWM_BORDER_PRIVATE

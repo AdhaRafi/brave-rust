@@ -3,7 +3,9 @@ use std::borrow::Cow;
 use serde::Serialize;
 
 use crate::types::{ShieldStats, UiEvent};
-pub use crate::types::{CHROME_TOP_HEIGHT, CHROME_UI_ORIGIN, NEWTAB_URL, SIDE_PANEL_WIDTH};
+pub use crate::types::{
+    CHROME_TOP_HEIGHT, CHROME_UI_ORIGIN, NEWTAB_URL, SIDEBAR_RAIL_WIDTH, SIDE_PANEL_WIDTH,
+};
 
 /// Custom protocol entry URL for the embedded New Tab Page.
 pub const NEWTAB_PROTOCOL_ORIGIN: &str = "brave-ntp://newtab/index.html";
@@ -218,7 +220,12 @@ mod tests {
         assert!(CHROME_HTML.contains("id=\"ntp-view\""));
         assert!(CHROME_HTML.contains("id=\"btn-eco-ram\""));
         assert!(CHROME_HTML.contains("id=\"btn-free-ram\""));
+        assert!(CHROME_HTML.contains("id=\"sidebar-rail\""));
+        assert!(CHROME_HTML.contains("id=\"btn-ntp-engine-switch\""));
+        assert!(CHROME_HTML.contains("Search Google or type a URL"));
+        assert!(CHROME_CSS.contains("--sidebar-rail-width: 42px"));
         assert!(CHROME_JS.contains("sleep_inactive_tabs"));
         assert!(CHROME_JS.contains("memory_updated"));
+        assert_eq!(SIDEBAR_RAIL_WIDTH, 42);
     }
 }

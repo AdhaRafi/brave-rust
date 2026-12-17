@@ -5,13 +5,15 @@
   const NTP_STORAGE_KEY = 'brave_rust_ntp_shortcuts_v2';
 
   const DEFAULT_SHORTCUTS = [
-    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
-    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
-    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
+    { name: 'Google', url: 'https://www.google.com', icon: 'google' },
     { name: 'YouTube', url: 'https://www.youtube.com', icon: 'youtube' },
+    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
+    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
+    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
     { name: 'Rust Docs', url: 'https://doc.rust-lang.org', icon: 'rust' },
-    { name: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'mdn' },
   ];
+
+  const ENGINE_CYCLE = ['google', 'brave', 'duck_duck_go'];
 
   const state = {
     windowId: null,
@@ -31,7 +33,7 @@
     },
     memory: null,
     settings: {
-      search_engine: { kind: 'brave' },
+      search_engine: { kind: 'google' },
       https_upgrade_enabled: true,
       shields_enabled_default: true,
       memory_saver_enabled: true,
@@ -97,6 +99,11 @@
     btnEcoRam: $('btn-eco-ram'),
     btnPrivateWin: $('btn-private-win'),
     panelToggles: Array.from(document.querySelectorAll('.panel-toggle')),
+    railPanelToggles: Array.from(document.querySelectorAll('.rail-panel-toggle')),
+    railBtnEco: $('rail-btn-eco'),
+    railBtnPrivate: $('rail-btn-private'),
+    railBtnNewTab: $('rail-btn-newtab'),
+    railShortcuts: Array.from(document.querySelectorAll('.rail-shortcut')),
     autocompleteStrip: $('autocomplete-strip'),
     autocompleteList: $('autocomplete-list'),
     // Integrated Zero-WebView NTP
@@ -107,6 +114,8 @@
     ntpClock: $('ntp-clock'),
     ntpPrivateBanner: $('ntp-private-banner'),
     ntpSearchForm: $('ntp-search-form'),
+    btnNtpEngineSwitch: $('btn-ntp-engine-switch'),
+    ntpEngineIcon: $('ntp-engine-icon'),
     ntpSearchInput: $('ntp-search-input'),
     ntpShortcutsGrid: $('ntp-shortcuts-grid'),
     btnNtpCustomize: $('btn-ntp-customize'),
@@ -296,6 +305,7 @@
 
   // Real crisp brand SVG icons for NTP Top Sites (zero 2-letter colored boxes)
   const BRAND_ICONS = {
+    google: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#google-g-symbol"/></svg>',
     brave: '<svg class="ntp-tile-icon ntp-tile-icon-lion" viewBox="0 0 256 300" aria-hidden="true"><use href="#brave-lion-symbol"/></svg>',
     github: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="#f0f6fc" aria-hidden="true"><path d="M12 1.8A10.2 10.2 0 0 0 8.77 21.7c.51.09.7-.22.7-.49v-1.73c-2.84.62-3.44-1.37-3.44-1.37-.46-1.18-1.13-1.49-1.13-1.49-.93-.63.07-.62.07-.62 1.03.07 1.57 1.05 1.57 1.05.91 1.56 2.39 1.11 2.97.85.09-.66.36-1.11.65-1.37-2.27-.26-4.65-1.13-4.65-5.04 0-1.11.4-2.02 1.05-2.73-.11-.26-.46-1.3.1-2.7 0 0 .86-.27 2.81 1.05a9.7 9.7 0 0 1 5.12 0c1.95-1.32 2.81-1.05 2.81-1.05.56 1.4.21 2.44.1 2.7.65.71 1.05 1.62 1.05 2.73 0 3.92-2.39 4.78-4.66 5.03.37.32.7.94.7 1.9v2.82c0 .27.19.59.71.49A10.2 10.2 0 0 0 12 1.8z"/></svg>',
     wikipedia: '<span class="ntp-tile-wiki" aria-hidden="true">W</span>',
@@ -305,9 +315,51 @@
     default: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="none" stroke="#a1a4b3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
   };
 
+  const ENGINE_SVGS = {
+    google: '<svg class="icon icon-18" viewBox="0 0 24 24"><use href="#google-g-symbol"/></svg>',
+    brave: '<svg class="icon" style="width:16px;height:19px" viewBox="0 0 256 300"><use href="#brave-lion-symbol"/></svg>',
+    duck_duck_go: '<svg class="icon icon-18" viewBox="0 0 24 24"><use href="#ddg-symbol"/></svg>',
+    custom: '<svg class="icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>',
+  };
+
+  function getSearchEngineMeta() {
+    const kind = state.settings.search_engine ? state.settings.search_engine.kind : 'google';
+    if (kind === 'brave') {
+      return { kind: 'brave', label: 'Brave', placeholder: 'Search Brave or type a URL' };
+    }
+    if (kind === 'duck_duck_go') {
+      return { kind: 'duck_duck_go', label: 'DuckDuckGo', placeholder: 'Search DuckDuckGo or type a URL' };
+    }
+    if (kind === 'custom') {
+      return { kind: 'custom', label: 'Custom', placeholder: 'Search the web or type a URL' };
+    }
+    return { kind: 'google', label: 'Google', placeholder: 'Search Google or type a URL' };
+  }
+
+  function renderSearchEngineUi() {
+    const meta = getSearchEngineMeta();
+    if (els.omnibox.placeholder !== meta.placeholder) {
+      els.omnibox.placeholder = meta.placeholder;
+    }
+    if (els.ntpSearchInput && els.ntpSearchInput.placeholder !== meta.placeholder) {
+      els.ntpSearchInput.placeholder = meta.placeholder;
+    }
+    if (els.ntpEngineIcon) {
+      const svg = ENGINE_SVGS[meta.kind] || ENGINE_SVGS.google;
+      if (els.ntpEngineIcon.dataset.engine !== meta.kind) {
+        els.ntpEngineIcon.dataset.engine = meta.kind;
+        els.ntpEngineIcon.replaceChildren(createSvg(svg));
+      }
+    }
+    if (els.btnNtpEngineSwitch) {
+      els.btnNtpEngineSwitch.title = `Search engine: ${meta.label} (click to switch Google → Brave → DuckDuckGo)`;
+    }
+  }
+
   function detectShortcutIcon(sc) {
     if (sc.icon && BRAND_ICONS[sc.icon]) return sc.icon;
     const u = (sc.url || '').toLowerCase();
+    if (u.includes('google.com')) return 'google';
     if (u.includes('brave.com')) return 'brave';
     if (u.includes('github.com')) return 'github';
     if (u.includes('wikipedia.org')) return 'wikipedia';
@@ -473,9 +525,11 @@
     const priv = formatMb(m.total_private_mb);
     const procs = Number(m.process_count) || 0;
 
-    els.btnEcoRam.title =
+    const tip =
       `Memory Saver: ${ws} RAM (${priv} private · ${procs} processes · ` +
       `${m.active_tabs} active, ${m.suspended_tabs} suspended, ${m.unloaded_tabs} unloaded) — Click to Free RAM Now`;
+    els.btnEcoRam.title = tip;
+    if (els.railBtnEco) els.railBtnEco.title = tip;
 
     setTextIfChanged(els.memWorkingSet, ws);
     setTextIfChanged(els.memPrivateMb, priv);
@@ -489,11 +543,13 @@
     sendIpc({ cmd: 'sleep_inactive_tabs' });
 
     els.btnEcoRam.classList.add('freed');
+    if (els.railBtnEco) els.railBtnEco.classList.add('freed');
     setTextIfChanged(els.btnFreeRamLabel, 'RAM Freed!');
 
     if (freeRamFeedbackTimer) clearTimeout(freeRamFeedbackTimer);
     freeRamFeedbackTimer = setTimeout(() => {
       els.btnEcoRam.classList.remove('freed');
+      if (els.railBtnEco) els.railBtnEco.classList.remove('freed');
       setTextIfChanged(els.btnFreeRamLabel, 'Free RAM Now');
     }, 1400);
   }
@@ -797,19 +853,7 @@
     }
     renderOmniboxDisplay(activeUrl, isOmniboxFocused);
 
-    const engineKind = state.settings.search_engine ? state.settings.search_engine.kind : 'brave';
-    const engineLabel =
-      engineKind === 'duck_duck_go'
-        ? 'DuckDuckGo'
-        : engineKind === 'google'
-          ? 'Google'
-          : engineKind === 'custom'
-            ? 'the web'
-            : 'Brave';
-    const placeholder = `Search ${engineLabel} or enter a URL`;
-    if (els.omnibox.placeholder !== placeholder) {
-      els.omnibox.placeholder = placeholder;
-    }
+    renderSearchEngineUi();
 
     const canBookmark = Boolean(activeUrl && !isNewTabUrl(activeUrl) && !activeUrl.startsWith('brave://'));
     els.btnBookmarkStar.hidden = !canBookmark;
@@ -867,6 +911,11 @@
     els.btnShields.classList.toggle('active', panel === 'shields');
 
     for (const btn of els.panelToggles) {
+      const active = btn.dataset.panel === panel;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    for (const btn of els.railPanelToggles) {
       const active = btn.dataset.panel === panel;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
@@ -1032,8 +1081,8 @@
 
   function renderSettingsPanel() {
     const s = state.settings;
-    const engine = s.search_engine || { kind: 'brave' };
-    els.settingSearchEngine.value = engine.kind || 'brave';
+    const engine = s.search_engine || { kind: 'google' };
+    els.settingSearchEngine.value = engine.kind || 'google';
     els.customSearchWrap.hidden = engine.kind !== 'custom';
     if (engine.kind === 'custom' && document.activeElement !== els.settingCustomSearch) {
       els.settingCustomSearch.value = engine.url_template || '';
@@ -1335,9 +1384,44 @@
     sendIpc({ cmd: 'toggle_current_bookmark' });
   });
 
-  // Eco / Free RAM buttons
+  // Eco / Free RAM buttons (Toolbar, Sidebar Rail, Settings)
   els.btnEcoRam.addEventListener('click', triggerSleepInactiveTabs);
+  if (els.railBtnEco) els.railBtnEco.addEventListener('click', triggerSleepInactiveTabs);
   els.btnFreeRam.addEventListener('click', triggerSleepInactiveTabs);
+
+  // Brave Right Sidebar Rail actions
+  for (const btn of els.railPanelToggles) {
+    btn.addEventListener('click', () => togglePanel(btn.dataset.panel));
+  }
+  if (els.railBtnPrivate) {
+    els.railBtnPrivate.addEventListener('click', () => sendIpc({ cmd: 'new_private_window' }));
+  }
+  if (els.railBtnNewTab) {
+    els.railBtnNewTab.addEventListener('click', () => sendIpc({ cmd: 'new_tab', url: null }));
+  }
+  for (const btn of els.railShortcuts) {
+    btn.addEventListener('click', () => {
+      const url = btn.dataset.url;
+      if (url) sendIpc({ cmd: 'navigate', input: url });
+    });
+    btn.addEventListener('auxclick', (e) => {
+      if (e.button === 1 && btn.dataset.url) {
+        e.preventDefault();
+        sendIpc({ cmd: 'new_tab', url: btn.dataset.url });
+      }
+    });
+  }
+
+  // Interactive NTP Search Engine Switcher (Google -> Brave -> DuckDuckGo)
+  if (els.btnNtpEngineSwitch) {
+    els.btnNtpEngineSwitch.addEventListener('click', () => {
+      const current = state.settings.search_engine ? state.settings.search_engine.kind : 'google';
+      const idx = ENGINE_CYCLE.indexOf(current);
+      const nextKind = ENGINE_CYCLE[(idx + 1) % ENGINE_CYCLE.length];
+      pushSettings({ search_engine: { kind: nextKind } });
+      renderSearchEngineUi();
+    });
+  }
 
   // Integrated NTP search, customize button & shortcut modal
   els.ntpSearchForm.addEventListener('submit', (e) => {
@@ -1596,6 +1680,7 @@
     loadNtpShortcuts();
     renderNtpShortcuts();
     renderThemeAndWindow();
+    renderSearchEngineUi();
     syncNtpVisibility();
     sendIpc({ cmd: 'ui_ready' });
   });

@@ -4,15 +4,16 @@
   const STORAGE_KEY = 'brave_rust_ntp_shortcuts_v2';
 
   const DEFAULT_SHORTCUTS = [
-    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
-    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
-    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
+    { name: 'Google', url: 'https://www.google.com', icon: 'google' },
     { name: 'YouTube', url: 'https://www.youtube.com', icon: 'youtube' },
+    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
+    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
+    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
     { name: 'Rust Docs', url: 'https://doc.rust-lang.org', icon: 'rust' },
-    { name: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'mdn' },
   ];
 
   const BRAND_ICONS = {
+    google: '<svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ntp-google-symbol"/></svg>',
     brave: '<svg class="tile-icon tile-icon-lion" viewBox="0 0 256 300" aria-hidden="true"><use href="#ntp-lion-symbol"/></svg>',
     github: '<svg class="tile-icon" viewBox="0 0 24 24" fill="#f0f6fc" aria-hidden="true"><path d="M12 1.8A10.2 10.2 0 0 0 8.77 21.7c.51.09.7-.22.7-.49v-1.73c-2.84.62-3.44-1.37-3.44-1.37-.46-1.18-1.13-1.49-1.13-1.49-.93-.63.07-.62.07-.62 1.03.07 1.57 1.05 1.57 1.05.91 1.56 2.39 1.11 2.97.85.09-.66.36-1.11.65-1.37-2.27-.26-4.65-1.13-4.65-5.04 0-1.11.4-2.02 1.05-2.73-.11-.26-.46-1.3.1-2.7 0 0 .86-.27 2.81 1.05a9.7 9.7 0 0 1 5.12 0c1.95-1.32 2.81-1.05 2.81-1.05.56 1.4.21 2.44.1 2.7.65.71 1.05 1.62 1.05 2.73 0 3.92-2.39 4.78-4.66 5.03.37.32.7.94.7 1.9v2.82c0 .27.19.59.71.49A10.2 10.2 0 0 0 12 1.8z"/></svg>',
     wikipedia: '<span class="tile-wiki" aria-hidden="true">W</span>',
@@ -69,6 +70,7 @@
   function detectShortcutIcon(sc) {
     if (sc.icon && BRAND_ICONS[sc.icon]) return sc.icon;
     const u = (sc.url || '').toLowerCase();
+    if (u.includes('google.com')) return 'google';
     if (u.includes('brave.com')) return 'brave';
     if (u.includes('github.com')) return 'github';
     if (u.includes('wikipedia.org')) return 'wikipedia';
@@ -97,7 +99,7 @@
       if (/^https?:\/\//i.test(trimmed)) {
         window.location.href = trimmed;
       } else {
-        window.location.href = `https://search.brave.com/search?q=${encodeURIComponent(trimmed)}`;
+        window.location.href = `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
       }
     }
   }

@@ -700,9 +700,9 @@ mod tests {
         assert_eq!(s2.https_upgrades, 3);
 
         let mut settings = db.get_settings().unwrap();
-        assert_eq!(settings.search_engine, SearchEngine::Brave);
+        assert_eq!(settings.search_engine, SearchEngine::Google);
 
-        settings.search_engine = SearchEngine::DuckDuckGo;
+        settings.search_engine = SearchEngine::Brave;
         settings.max_loaded_tabs = 15;
         db.save_settings(&settings).unwrap();
 

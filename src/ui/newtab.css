@@ -200,9 +200,11 @@ a:focus-visible {
 .shortcut-box {
   width: 56px;
   height: 56px;
-  border-radius: 12px;
-  background: var(--tile-bg);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 13px;
+  background: rgba(28, 30, 42, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(18px) saturate(140%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -395,6 +397,12 @@ a:focus-visible {
 .search-lion {
   width: 17px;
   height: 20px;
+  display: block;
+}
+
+.search-google {
+  width: 18px;
+  height: 18px;
   display: block;
 }
 

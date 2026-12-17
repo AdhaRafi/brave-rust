@@ -20,7 +20,8 @@ use crate::shields::{self, BlockKind, ShieldsEngine};
 use crate::storage::Storage;
 use crate::types::{
     AppSettings, IpcCommand, MemoryInfo, ShieldStats, SidePanelKind, TabId, TabSleepState,
-    TabSummary, UiEvent, WindowId, CHROME_TOP_HEIGHT, NEWTAB_URL, SIDE_PANEL_WIDTH,
+    TabSummary, UiEvent, WindowId, CHROME_TOP_HEIGHT, NEWTAB_URL, SIDEBAR_RAIL_WIDTH,
+    SIDE_PANEL_WIDTH,
 };
 use crate::ui;
 use crate::webview::{
@@ -168,15 +169,13 @@ impl BrowserWindow {
 
     fn content_rect(&self) -> Option<Rect> {
         let (w, h) = self.logical_size()?;
-        let top_h = (CHROME_TOP_HEIGHT + self.autocomplete_height_px) as f64;
-        let panel_w = if self.side_panel != SidePanelKind::None {
-            SIDE_PANEL_WIDTH as f64
-        } else {
-            0.0
-        };
-        let content_w = (w - panel_w).max(0.0);
-        let content_h = (h - top_h).max(0.0);
-        Some(webview::make_logical_rect(0.0, top_h, content_w, content_h))
+        let (x, y, cw, ch) = compute_content_bounds(
+            w,
+            h,
+            self.autocomplete_height_px,
+            self.side_panel != SidePanelKind::None,
+        );
+        Some(webview::make_logical_rect(x, y, cw, ch))
     }
 
     fn sync_layout(&self) {
@@ -472,12 +471,9 @@ impl BrowserApp {
     ) -> Option<ChildWebView> {
         let win = self.windows.get(&window_id)?;
         let bounds = win.content_rect().unwrap_or_else(|| {
-            webview::make_logical_rect(
-                0.0,
-                CHROME_TOP_HEIGHT as f64,
-                DEFAULT_WINDOW_WIDTH,
-                DEFAULT_WINDOW_HEIGHT - CHROME_TOP_HEIGHT as f64,
-            )
+            let (x, y, cw, ch) =
+                compute_content_bounds(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, 0, false);
+            webview::make_logical_rect(x, y, cw, ch)
         });
         let is_private = win.is_private;
 
@@ -2012,4 +2008,54 @@ fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShor
     }
 
     None
+}
+
+/// Compute exact logical Content WebView bounds `(x, y, width, height)` reserving:
+/// - top: `CHROME_TOP_HEIGHT` (76px) + dynamic omnibox autocomplete strip
+/// - right: permanent `SIDEBAR_RAIL_WIDTH` (42px) + `SIDE_PANEL_WIDTH` (320px) when open
+fn compute_content_bounds(
+    win_w: f64,
+    win_h: f64,
+    autocomplete_height_px: u32,
+    side_panel_open: bool,
+) -> (f64, f64, f64, f64) {
+    let top_h = (CHROME_TOP_HEIGHT + autocomplete_height_px) as f64;
+    let right_inset = SIDEBAR_RAIL_WIDTH as f64
+        + if side_panel_open {
+            SIDE_PANEL_WIDTH as f64
+        } else {
+            0.0
+        };
+    let content_w = (win_w - right_inset).max(0.0);
+    let content_h = (win_h - top_h).max(0.0);
+    (0.0, top_h, content_w, content_h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_bounds_reserve_sidebar_rail_and_optional_panel() {
+        // Side panel closed -> reserves 42px right rail and 76px top chrome
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, 0, false),
+            (0.0, 76.0, 1238.0, 744.0)
+        );
+        // Side panel open -> reserves 42px rail + 320px side panel = 362px right
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, 0, true),
+            (0.0, 76.0, 918.0, 744.0)
+        );
+        // Autocomplete expanded -> pushes content down without overlap
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, 140, false),
+            (0.0, 216.0, 1238.0, 604.0)
+        );
+        // Very small window clamps cleanly to 0.0
+        assert_eq!(
+            compute_content_bounds(200.0, 50.0, 0, true),
+            (0.0, 76.0, 0.0, 0.0)
+        );
+    }
 }

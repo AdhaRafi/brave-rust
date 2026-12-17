@@ -26,10 +26,12 @@ use crate::shields::{self, BlockKind, ShieldsEngine};
 use crate::types::{ShieldStats, CHROME_UI_ORIGIN, NEWTAB_URL};
 use crate::ui::{self, NEWTAB_PROTOCOL_ORIGIN};
 
-/// Authentic Brave Dark surface (`#17171f`) for Normal windows (zero white flash).
+/// Authentic Brave Dark surface (`#17171f`) for Normal content WebViews (strictly opaque).
 pub const NORMAL_BACKDROP_RGBA: (u8, u8, u8, u8) = (0x17, 0x17, 0x1F, 255);
-/// Authentic Brave Private surface (`#241639`) for Private windows (zero white flash).
+/// Authentic Brave Private surface (`#241639`) for Private content WebViews (strictly opaque).
 pub const PRIVATE_BACKDROP_RGBA: (u8, u8, u8, u8) = (0x24, 0x16, 0x39, 255);
+/// Transparent surface for the Chrome UI WebView so Windows 11 Acrylic glass shows through.
+pub const TRANSPARENT_BACKDROP_RGBA: (u8, u8, u8, u8) = (0, 0, 0, 0);
 
 /// Aggressive low-RAM Chromium/WebView2 flags shared identically across the
 /// single `ICoreWebView2Environment`:
@@ -147,10 +149,14 @@ impl WebViewProfilePool {
         }
     }
 
-    fn builder(&mut self, is_private: bool) -> WebViewBuilder<'_> {
+    fn builder(&mut self, is_private: bool, transparent: bool) -> WebViewBuilder<'_> {
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.normal_context)
             .with_incognito(is_private)
-            .with_background_color(backdrop_for_mode(is_private));
+            .with_transparent(transparent);
+
+        if !transparent {
+            builder = builder.with_background_color(backdrop_for_mode(is_private));
+        }
 
         #[cfg(target_os = "windows")]
         {
@@ -211,7 +217,7 @@ impl ChildWebView {
         FShortcut: Fn(BrowserShortcut) + 'static,
     {
         let mut builder = pool
-            .builder(is_private)
+            .builder(is_private, true)
             .with_bounds(bounds)
             .with_visible(true)
             .with_focused(false)
@@ -239,7 +245,7 @@ impl ChildWebView {
 
         #[cfg(target_os = "windows")]
         {
-            windows::set_default_background_color(&webview, backdrop_for_mode(is_private));
+            windows::set_default_background_color(&webview, TRANSPARENT_BACKDROP_RGBA);
             windows::configure_chrome_settings(&webview);
             windows::configure_z_order(&webview, ZOrder::Bottom);
             windows::attach_accelerator_hook(&webview, on_shortcut);
@@ -274,7 +280,7 @@ impl ChildWebView {
         let on_new_tab_requested = callbacks.on_new_tab_requested;
 
         let builder = pool
-            .builder(is_private)
+            .builder(is_private, false)
             .with_bounds(bounds)
             .with_visible(visible)
             .with_focused(visible)

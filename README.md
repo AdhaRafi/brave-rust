@@ -20,8 +20,8 @@
 [![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows%2010%2F11-WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 [![Shields](https://img.shields.io/badge/Shields-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
-[![Binary Size](https://img.shields.io/badge/Release%20Exe-4.10%20MB-2ea44f)](#-benchmarks)
-[![Tests](https://img.shields.io/badge/Tests-40%2F40%20Passing-brightgreen)](#-benchmarks)
+[![Binary Size](https://img.shields.io/badge/Release%20Exe-4.13%20MB-2ea44f)](#-benchmarks)
+[![Tests](https://img.shields.io/badge/Tests-41%2F41%20Passing-brightgreen)](#-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <br />
@@ -58,7 +58,8 @@ Download the latest release package from [**GitHub Releases**](https://github.co
 
 ## ⚡ Highlights
 
-- **Tiny Native Footprint** — **`4.10 MB`** stripped fat-LTO release executable; Rust host process uses just **`10.35 MB`** private RAM even with full compiled EasyList + EasyPrivacy loaded.
+- **Tiny Native Footprint** — **`4.13 MB`** stripped fat-LTO release executable; Rust host process uses just **`10.35 MB`** private RAM even with full compiled EasyList + EasyPrivacy loaded.
+- **Windows 11 Frosted Glass + 42px Brave Sidebar Rail** — Native Win11 DWM Acrylic glass backdrop (`DWMSBT_TRANSIENTWINDOW`), permanent `42px` vertical Brave right sidebar rail, smooth 60fps GPU-composited micro-interactions, and **Google Search** by default (with one-click Google / Brave / DuckDuckGo switcher).
 - **Drastically Lower RAM & Process Count** — Cuts 6-tab multi-site browsing down to **`8 processes / 117.6 MB`** Working Set (`82 MB` Eco pill) after one-click **Free RAM Now**, versus `20 processes / 1,321 MB` on regular Brave Desktop.
 - **Zero-WebView New Tab Page** — Opening 1 or 20 New Tabs spawns **0 extra WebView2 controllers, 0 processes, and 0 MB RAM**.
 - **Native Brave Shields (`adblock-rust`)** — Real-time COM `WebResourceRequested` interception, `NetworkOnly` filter engine, bundled offline rules, 24h async EasyList + EasyPrivacy `.dat` cache over Windows SChannel, per-domain toggles, and automatic **HTTP → HTTPS** upgrades.
@@ -68,8 +69,8 @@ Download the latest release package from [**GitHub Releases**](https://github.co
 
 ## ✨ Showcase
 
-### 1. Authentic Brave Dark UI & Zero-WebView New Tab Page
-Frameless Windows 11 DWM rounded corners & dark hairline border, custom Brave Dark chrome (`#17171f` / `#26262f` / `#1b1b22`), exact Brave Lion SVG & embedded `64/48/32/16px` `.ico`, live `🍃 Eco` RAM pill, and integrated Zero-WebView NTP.
+### 1. Frosted Glass Brave Dark UI, 42px Sidebar Rail & Zero-WebView NTP
+Windows 11 DWM Acrylic frosted glass backdrop & rounded corners, floating Brave Refresh pill tabs, permanent `42px` right vertical Brave Sidebar rail, Google-default Omnibox & interactive NTP engine switcher (`Google` / `Brave` / `DuckDuckGo`), exact Brave Lion SVG & embedded `64/48/32/16px` `.ico`, and integrated Zero-WebView NTP.
 
 <img src="docs/screenshots/ntp-brave-ui.png" width="880" alt="Authentic Brave Dark UI and Zero-WebView NTP" />
 
@@ -108,8 +109,8 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 | **`brave-rust` — 6-Tab After Free RAM Now** | **8** | **117.6 MB** | **409.8 MB** | **-3 procs**, **-43.8% WS**, **-48.8% Private** (`82 MB` Eco pill) |
 
 **Build & Quality Metrics:**
-- **Release Binary**: `4.10 MB` (`4,301,312` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
-- **Unit Tests**: `40 / 40` passing (`cargo test`).
+- **Release Binary**: `4.13 MB` (`4,329,472` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
+- **Unit Tests**: `41 / 41` passing (`cargo test`).
 - **Lint**: `0` warnings (`cargo clippy --all-targets -- -D warnings`).
 
 ---
@@ -126,7 +127,7 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 | Multi-Window Normal & Private Mode | ✅ | `Ctrl+Shift+N`, WebView2 `InPrivate`, strictly zero SQLite writes in Private Mode |
 | Bookmarks, History & Omnibox Autocomplete | ✅ | Bundled SQLite (`WAL`, `prepare_cached`), frequency + recency ranking |
 | Portable Mode (`--portable`) | ✅ | Self-contained `.\data` directory alongside standard `%LOCALAPPDATA%\brave-rust` |
-| Frameless Brave Dark / Private UI + Win11 DWM | ✅ | Rounded corners, dark hairline border, docked 320px side panels, embedded `.ico` |
+| Frameless Brave Glass UI + 42px Sidebar Rail + Win11 DWM | ✅ | Win11 Acrylic glass backdrop, rounded corners, 42px right rail + docked 320px side panels, Google-default search switcher, embedded `.ico` |
 | Downloads Manager Panel | 🗺️ | Planned — WebView2 `DownloadStarting` handler + side-panel progress UI |
 | Find in Page (`Ctrl+F`) | 🗺️ | Planned — inline Chrome find bar wired to active Content WebView |
 | Cosmetic CSS Element Hiding | 🗺️ | Planned — optional cosmetic filter injection toggle alongside `NetworkOnly` mode |
