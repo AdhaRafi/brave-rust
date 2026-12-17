@@ -1,0 +1,2015 @@
+//! Multi-window `tao` event loop, Zero-WebView NTP tab manager, IPC router,
+//! Brave Shields integration (batched stats & coalesced IPC), live process-tree
+//! RAM telemetry, and aggressive-smart Hybrid Pintar Memory Saver driver.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use tao::dpi::LogicalSize;
+use tao::event::{ElementState, Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
+use tao::keyboard::{KeyCode, ModifiersState};
+use tao::window::{Icon, Window, WindowBuilder};
+use wry::{PageLoadEvent, Rect};
+
+use crate::config::{self, AppConfig};
+use crate::memory_saver::{MemorySaver, SleepAction, TabActivity};
+use crate::shields::{self, BlockKind, ShieldsEngine};
+use crate::storage::Storage;
+use crate::types::{
+    AppSettings, IpcCommand, MemoryInfo, ShieldStats, SidePanelKind, TabId, TabSleepState,
+    TabSummary, UiEvent, WindowId, CHROME_TOP_HEIGHT, NEWTAB_URL, SIDE_PANEL_WIDTH,
+};
+use crate::ui;
+use crate::webview::{
+    self, BrowserShortcut, ChildWebView, ContentCallbacks, WebViewProfilePool, ZOrder,
+};
+
+const MEMORY_SAVER_TICK_INTERVAL: Duration = Duration::from_secs(15);
+const MEMORY_STATS_TICK_INTERVAL: Duration = Duration::from_secs(4);
+const STATS_FLUSH_COALESCE_INTERVAL: Duration = Duration::from_millis(150);
+const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
+const MIN_WINDOW_WIDTH: f64 = 640.0;
+const MIN_WINDOW_HEIGHT: f64 = 420.0;
+const MAX_AUTOCOMPLETE_HEIGHT: u32 = 420;
+
+/// Internal events routed through `tao::event_loop::EventLoopProxy<AppEvent>`.
+pub enum AppEvent {
+    IpcCommand {
+        window_id: WindowId,
+        from_ntp_tab: Option<TabId>,
+        raw: String,
+    },
+    TabTitleChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        title: String,
+    },
+    TabPageLoad {
+        window_id: WindowId,
+        tab_id: TabId,
+        event: PageLoadEvent,
+        url: String,
+    },
+    TabSourceChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        url: String,
+    },
+    TabHistoryChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    TabAudioChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        is_audible: bool,
+    },
+    ShieldBlocked {
+        window_id: WindowId,
+        tab_id: TabId,
+        kind: BlockKind,
+    },
+    HttpsUpgrade {
+        window_id: WindowId,
+        tab_id: TabId,
+        upgraded_url: String,
+    },
+    OpenUrlInNewTab {
+        window_id: WindowId,
+        url: String,
+    },
+    Shortcut {
+        window_id: WindowId,
+        shortcut: BrowserShortcut,
+    },
+    FlushShieldsStats,
+    MemoryStatsTick,
+    MemorySaverTick,
+}
+
+struct TabState {
+    id: TabId,
+    title: String,
+    url: String,
+    favicon: Option<String>,
+    is_loading: bool,
+    is_audible: bool,
+    is_pinned: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+    sleep_state: TabSleepState,
+    last_active: Instant,
+    shields_blocked: u64,
+    /// `None` for Zero-WebView `brave://newtab` tabs AND for `Unloaded` tabs.
+    webview: Option<ChildWebView>,
+}
+
+impl TabState {
+    fn to_summary(&self, is_active: bool, shields: &ShieldsEngine) -> TabSummary {
+        let shields_enabled = if webview::is_internal_or_chrome_url(&self.url) {
+            shields.default_enabled()
+        } else {
+            shields.is_shields_enabled_for(&self.url)
+        };
+
+        TabSummary {
+            id: self.id,
+            title: self.title.clone(),
+            url: self.url.clone(),
+            favicon: self.favicon.clone(),
+            is_active,
+            is_loading: self.is_loading,
+            is_audible: self.is_audible,
+            is_pinned: self.is_pinned,
+            can_go_back: self.can_go_back,
+            can_go_forward: self.can_go_forward,
+            sleep_state: self.sleep_state,
+            shields_blocked: self.shields_blocked,
+            shields_enabled,
+        }
+    }
+}
+
+struct BrowserWindow {
+    tao_id: tao::window::WindowId,
+    window: Window,
+    is_private: bool,
+    chrome: ChildWebView,
+    tabs: Vec<TabState>,
+    active_tab: Option<TabId>,
+    side_panel: SidePanelKind,
+    autocomplete_height_px: u32,
+    last_maximized: bool,
+    is_focused: bool,
+    modifiers: ModifiersState,
+}
+
+impl BrowserWindow {
+    fn logical_size(&self) -> Option<(f64, f64)> {
+        let phys = self.window.inner_size();
+        if phys.width == 0 || phys.height == 0 {
+            return None;
+        }
+        let scale = self.window.scale_factor().max(0.5);
+        let logical: LogicalSize<f64> = phys.to_logical(scale);
+        Some((logical.width, logical.height))
+    }
+
+    fn chrome_rect(&self) -> Option<Rect> {
+        let (w, h) = self.logical_size()?;
+        Some(webview::make_logical_rect(0.0, 0.0, w, h))
+    }
+
+    fn content_rect(&self) -> Option<Rect> {
+        let (w, h) = self.logical_size()?;
+        let top_h = (CHROME_TOP_HEIGHT + self.autocomplete_height_px) as f64;
+        let panel_w = if self.side_panel != SidePanelKind::None {
+            SIDE_PANEL_WIDTH as f64
+        } else {
+            0.0
+        };
+        let content_w = (w - panel_w).max(0.0);
+        let content_h = (h - top_h).max(0.0);
+        Some(webview::make_logical_rect(0.0, top_h, content_w, content_h))
+    }
+
+    fn sync_layout(&self) {
+        let Some(chrome_rect) = self.chrome_rect() else {
+            return;
+        };
+        let _ = self.chrome.set_bounds(chrome_rect);
+        self.chrome.set_z_order(ZOrder::Bottom);
+
+        if let Some(content_rect) = self.content_rect() {
+            if let Some(active) = self.active_tab_ref() {
+                if let Some(wv) = &active.webview {
+                    let _ = wv.set_bounds(content_rect);
+                    wv.set_z_order(ZOrder::Top);
+                }
+            }
+        }
+    }
+
+    fn active_tab_ref(&self) -> Option<&TabState> {
+        let active_id = self.active_tab?;
+        self.tabs.iter().find(|t| t.id == active_id)
+    }
+
+    fn tab_mut(&mut self, tab_id: TabId) -> Option<&mut TabState> {
+        self.tabs.iter_mut().find(|t| t.id == tab_id)
+    }
+
+    fn emit_chrome(&self, event: &UiEvent) {
+        if let Ok(script) = ui::ui_event_script(event) {
+            let _ = self.chrome.evaluate_script(&script);
+        }
+    }
+
+    fn emit_to_ntp_tabs(&self, event: &UiEvent) {
+        // Chrome UI embeds `#ntp-view` directly (Zero-WebView NTP), so Chrome
+        // receives `StatsUpdated` for live NTP counters as well.
+        self.emit_chrome(event);
+    }
+
+    fn summaries(&self, shields: &ShieldsEngine) -> Vec<TabSummary> {
+        self.tabs
+            .iter()
+            .map(|t| t.to_summary(self.active_tab == Some(t.id), shields))
+            .collect()
+    }
+}
+
+/// Coalesced Shield stats buffer that collapses ad-heavy bursts (30-100 blocks
+/// in <200ms) into a single batched SQLite write and a single IPC push per tab.
+#[derive(Default)]
+struct PendingStatsBatch {
+    db_ads: u64,
+    db_trackers: u64,
+    db_https_upgrades: u64,
+    dirty_tabs: HashSet<(WindowId, TabId)>,
+    ntp_stats_dirty: bool,
+    flush_scheduled: bool,
+}
+
+impl PendingStatsBatch {
+    fn has_db_deltas(&self) -> bool {
+        (self.db_ads | self.db_trackers | self.db_https_upgrades) != 0
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.has_db_deltas() || !self.dirty_tabs.is_empty() || self.ntp_stats_dirty
+    }
+}
+
+struct BrowserApp {
+    config: AppConfig,
+    storage: Storage,
+    shields: ShieldsEngine,
+    memory_saver: MemorySaver,
+    settings: AppSettings,
+    https_upgrade_enabled: Arc<AtomicBool>,
+    shared_stats: Arc<RwLock<ShieldStats>>,
+    pending_stats: PendingStatsBatch,
+    flush_notify_tx: mpsc::Sender<()>,
+    window_icon: Option<Icon>,
+    pool: WebViewProfilePool,
+    proxy: EventLoopProxy<AppEvent>,
+    windows: HashMap<WindowId, BrowserWindow>,
+    tao_to_win: HashMap<tao::window::WindowId, WindowId>,
+    next_window_id: u64,
+    next_tab_id: u64,
+}
+
+impl BrowserApp {
+    fn new(
+        config: AppConfig,
+        proxy: EventLoopProxy<AppEvent>,
+        flush_notify_tx: mpsc::Sender<()>,
+    ) -> Result<Self, String> {
+        config
+            .ensure_dirs()
+            .map_err(|e| format!("failed to initialize data directory: {e}"))?;
+
+        let storage = Storage::open(&config.db_path())
+            .map_err(|e| format!("failed to open SQLite database: {e}"))?;
+
+        let settings = storage.get_settings().unwrap_or_default();
+        let stats = storage.get_stats().unwrap_or_default();
+        let disabled_domains = storage.list_disabled_shield_domains().unwrap_or_default();
+
+        let shields = ShieldsEngine::load_or_bundled(&config.adblock_cache_path());
+        shields.set_default_enabled(settings.shields_enabled_default);
+        shields.set_exceptions(disabled_domains);
+
+        // Refresh EasyList + EasyPrivacy asynchronously without blocking startup.
+        let _ = shields::updater::spawn_background_update(
+            config.adblock_cache_path(),
+            shields.clone(),
+        );
+
+        let memory_saver = MemorySaver::from_settings(&settings);
+        let https_upgrade_enabled = Arc::new(AtomicBool::new(settings.https_upgrade_enabled));
+        let shared_stats = Arc::new(RwLock::new(stats));
+        let pool = WebViewProfilePool::new(config.webview_data_dir());
+
+        let (icon_rgba, icon_w, icon_h) = config::app_icon_rgba();
+        let window_icon = Icon::from_rgba(icon_rgba, icon_w, icon_h).ok();
+
+        Ok(Self {
+            config,
+            storage,
+            shields,
+            memory_saver,
+            settings,
+            https_upgrade_enabled,
+            shared_stats,
+            pending_stats: PendingStatsBatch::default(),
+            flush_notify_tx,
+            window_icon,
+            pool,
+            proxy,
+            windows: HashMap::new(),
+            tao_to_win: HashMap::new(),
+            next_window_id: 1,
+            next_tab_id: 1,
+        })
+    }
+
+    fn alloc_window_id(&mut self) -> WindowId {
+        let id = WindowId(self.next_window_id);
+        self.next_window_id += 1;
+        id
+    }
+
+    fn alloc_tab_id(&mut self) -> TabId {
+        let id = TabId(self.next_tab_id);
+        self.next_tab_id += 1;
+        id
+    }
+
+    fn current_stats(&self) -> ShieldStats {
+        self.shared_stats
+            .read()
+            .map(|s| *s)
+            .unwrap_or_default()
+    }
+
+    fn is_url_bookmarked(&self, url: &str) -> bool {
+        if webview::is_internal_or_chrome_url(url) {
+            return false;
+        }
+        self.storage.is_bookmarked(url).unwrap_or(false)
+    }
+
+    fn schedule_stats_flush(&mut self) {
+        if !self.pending_stats.flush_scheduled {
+            self.pending_stats.flush_scheduled = true;
+            let _ = self.flush_notify_tx.send(());
+        }
+    }
+
+    /// Flush any buffered Normal-mode stats to SQLite in a single batched write
+    /// and push coalesced UI updates to affected tabs and open NTP views.
+    fn flush_pending_stats(&mut self) {
+        self.pending_stats.flush_scheduled = false;
+        if !self.pending_stats.is_dirty() {
+            return;
+        }
+
+        if self.pending_stats.has_db_deltas() {
+            let ads = std::mem::take(&mut self.pending_stats.db_ads);
+            let trackers = std::mem::take(&mut self.pending_stats.db_trackers);
+            let https = std::mem::take(&mut self.pending_stats.db_https_upgrades);
+            let _ = self.storage.increment_stats(ads, trackers, https);
+        }
+
+        let dirty_tabs: Vec<(WindowId, TabId)> = self.pending_stats.dirty_tabs.drain().collect();
+        for (win_id, tab_id) in dirty_tabs {
+            self.push_shields_update_for_tab(win_id, tab_id);
+        }
+
+        if self.pending_stats.ntp_stats_dirty {
+            self.pending_stats.ntp_stats_dirty = false;
+            self.broadcast_stats_to_ntps(self.current_stats());
+        }
+    }
+
+    fn create_window(
+        &mut self,
+        target: &EventLoopWindowTarget<AppEvent>,
+        is_private: bool,
+        initial_url: Option<String>,
+    ) -> Result<WindowId, String> {
+        let window_id = self.alloc_window_id();
+        let title = if is_private {
+            "Brave Rust — Private"
+        } else {
+            "Brave Rust"
+        };
+
+        let mut builder = WindowBuilder::new()
+            .with_title(title)
+            .with_decorations(false)
+            .with_resizable(true)
+            .with_inner_size(LogicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
+            .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
+        if let Some(icon) = self.window_icon.clone() {
+            builder = builder.with_window_icon(Some(icon));
+        }
+
+        let window = builder
+            .build(target)
+            .map_err(|e| format!("failed to build window: {e}"))?;
+
+        // Native Windows 11 dark mode, rounded corners, and hairline Brave border.
+        webview::apply_window_polish(&window, is_private);
+
+        let tao_id = window.id();
+        let scale = window.scale_factor().max(0.5);
+        let logical: LogicalSize<f64> = window.inner_size().to_logical(scale);
+        let chrome_rect = webview::make_logical_rect(0.0, 0.0, logical.width, logical.height);
+
+        let proxy_ipc = self.proxy.clone();
+        let proxy_key = self.proxy.clone();
+        let chrome = ChildWebView::create_chrome(
+            &window,
+            &mut self.pool,
+            is_private,
+            chrome_rect,
+            move |raw| {
+                let _ = proxy_ipc.send_event(AppEvent::IpcCommand {
+                    window_id,
+                    from_ntp_tab: None,
+                    raw,
+                });
+            },
+            move |shortcut| {
+                let _ = proxy_key.send_event(AppEvent::Shortcut {
+                    window_id,
+                    shortcut,
+                });
+            },
+        )
+        .map_err(|e| format!("failed to build Chrome WebView: {e}"))?;
+
+        let is_maximized = window.is_maximized();
+        let browser_win = BrowserWindow {
+            tao_id,
+            window,
+            is_private,
+            chrome,
+            tabs: Vec::new(),
+            active_tab: None,
+            side_panel: SidePanelKind::None,
+            autocomplete_height_px: 0,
+            last_maximized: is_maximized,
+            is_focused: true,
+            modifiers: ModifiersState::empty(),
+        };
+
+        self.tao_to_win.insert(tao_id, window_id);
+        self.windows.insert(window_id, browser_win);
+
+        // Open initial tab (`brave://newtab` by default — Zero Content WebView!).
+        let start_url = initial_url.unwrap_or_else(|| NEWTAB_URL.to_string());
+        self.open_tab(window_id, Some(start_url), true);
+
+        Ok(window_id)
+    }
+
+    fn build_content_webview(
+        &mut self,
+        window_id: WindowId,
+        tab_id: TabId,
+        logical_url: &str,
+        visible: bool,
+    ) -> Option<ChildWebView> {
+        let win = self.windows.get(&window_id)?;
+        let bounds = win.content_rect().unwrap_or_else(|| {
+            webview::make_logical_rect(
+                0.0,
+                CHROME_TOP_HEIGHT as f64,
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT - CHROME_TOP_HEIGHT as f64,
+            )
+        });
+        let is_private = win.is_private;
+
+        let callbacks = self.make_content_callbacks(window_id, tab_id);
+        let shields = self.shields.clone();
+        let https_flag = self.https_upgrade_enabled.clone();
+        let shared_stats = self.shared_stats.clone();
+
+        let win_ref = self.windows.get(&window_id)?;
+        match ChildWebView::create_content(
+            &win_ref.window,
+            &mut self.pool,
+            is_private,
+            logical_url,
+            bounds,
+            visible,
+            shields,
+            https_flag,
+            shared_stats,
+            callbacks,
+        ) {
+            Ok(wv) => Some(wv),
+            Err(err) => {
+                eprintln!("[shell] failed to create content webview for tab {tab_id:?}: {err}");
+                None
+            }
+        }
+    }
+
+    fn make_content_callbacks(&self, window_id: WindowId, tab_id: TabId) -> ContentCallbacks {
+        let p_ipc = self.proxy.clone();
+        let p_title = self.proxy.clone();
+        let p_load = self.proxy.clone();
+        let p_src = self.proxy.clone();
+        let p_hist = self.proxy.clone();
+        let p_aud = self.proxy.clone();
+        let p_blk = self.proxy.clone();
+        let p_https = self.proxy.clone();
+        let p_new = self.proxy.clone();
+        let p_key = self.proxy.clone();
+
+        ContentCallbacks {
+            on_ipc: Box::new(move |raw| {
+                let _ = p_ipc.send_event(AppEvent::IpcCommand {
+                    window_id,
+                    from_ntp_tab: Some(tab_id),
+                    raw,
+                });
+            }),
+            on_title_changed: Box::new(move |title| {
+                let _ = p_title.send_event(AppEvent::TabTitleChanged {
+                    window_id,
+                    tab_id,
+                    title,
+                });
+            }),
+            on_page_load: Box::new(move |event, url| {
+                let _ = p_load.send_event(AppEvent::TabPageLoad {
+                    window_id,
+                    tab_id,
+                    event,
+                    url,
+                });
+            }),
+            on_source_changed: Box::new(move |url| {
+                let _ = p_src.send_event(AppEvent::TabSourceChanged {
+                    window_id,
+                    tab_id,
+                    url,
+                });
+            }),
+            on_history_changed: Box::new(move |can_go_back, can_go_forward| {
+                let _ = p_hist.send_event(AppEvent::TabHistoryChanged {
+                    window_id,
+                    tab_id,
+                    can_go_back,
+                    can_go_forward,
+                });
+            }),
+            on_audio_changed: Box::new(move |is_audible| {
+                let _ = p_aud.send_event(AppEvent::TabAudioChanged {
+                    window_id,
+                    tab_id,
+                    is_audible,
+                });
+            }),
+            on_shield_blocked: Box::new(move |kind| {
+                let _ = p_blk.send_event(AppEvent::ShieldBlocked {
+                    window_id,
+                    tab_id,
+                    kind,
+                });
+            }),
+            on_https_upgrade: Box::new(move |upgraded_url| {
+                let _ = p_https.send_event(AppEvent::HttpsUpgrade {
+                    window_id,
+                    tab_id,
+                    upgraded_url,
+                });
+            }),
+            on_new_tab_requested: Box::new(move |url| {
+                let _ = p_new.send_event(AppEvent::OpenUrlInNewTab { window_id, url });
+            }),
+            on_shortcut: Box::new(move |shortcut| {
+                let _ = p_key.send_event(AppEvent::Shortcut {
+                    window_id,
+                    shortcut,
+                });
+            }),
+        }
+    }
+
+    fn open_tab(&mut self, window_id: WindowId, url: Option<String>, activate: bool) -> Option<TabId> {
+        self.flush_pending_stats();
+
+        let logical_url = match url {
+            Some(raw) if !raw.trim().is_empty() => {
+                config::normalize_omnibox_input(&raw, &self.settings.search_engine)
+            }
+            _ => NEWTAB_URL.to_string(),
+        };
+
+        let is_ntp = webview::is_newtab_url(&logical_url);
+        let default_title = if is_ntp {
+            "New Tab".to_string()
+        } else {
+            config::extract_domain(&logical_url).unwrap_or_else(|| logical_url.clone())
+        };
+
+        let tab_id = self.alloc_tab_id();
+
+        // Hide currently active tab and immediately drop its memory usage target to Low.
+        if activate {
+            if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(prev_id) = win.active_tab {
+                    if let Some(prev) = win.tab_mut(prev_id) {
+                        prev.last_active = Instant::now();
+                        if let Some(wv) = &prev.webview {
+                            let _ = wv.set_visible(false);
+                            if !prev.is_audible && !wv.is_playing_audio() {
+                                wv.set_memory_usage_low(true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Zero-WebView NTP: never allocate a Content WebView for `brave://newtab`!
+        // Chrome UI's embedded `#ntp-view` renders it with 0 extra processes & 0 MB RAM.
+        let webview = if is_ntp {
+            None
+        } else {
+            self.build_content_webview(window_id, tab_id, &logical_url, activate)
+        };
+
+        let tab = TabState {
+            id: tab_id,
+            title: default_title,
+            url: logical_url,
+            favicon: None,
+            is_loading: !is_ntp,
+            is_audible: false,
+            is_pinned: false,
+            can_go_back: false,
+            can_go_forward: false,
+            sleep_state: TabSleepState::Active,
+            last_active: Instant::now(),
+            shields_blocked: 0,
+            webview,
+        };
+
+        if let Some(win) = self.windows.get_mut(&window_id) {
+            win.tabs.push(tab);
+            if activate || win.active_tab.is_none() {
+                win.active_tab = Some(tab_id);
+                win.autocomplete_height_px = 0;
+            }
+            win.sync_layout();
+            if is_ntp && activate {
+                let _ = win.chrome.focus();
+            }
+        }
+
+        if !is_ntp {
+            // Immediately enforce `max_loaded_tabs` LRU eviction when a new content WebView spawns.
+            self.run_memory_saver_tick_inner(false);
+        }
+
+        self.push_tabs_updated(window_id);
+        self.push_active_shields_update(window_id);
+        Some(tab_id)
+    }
+
+    fn select_tab(&mut self, window_id: WindowId, tab_id: TabId) {
+        self.flush_pending_stats();
+
+        let Some((prev_id, is_ntp, needs_recreate, recreate_url, was_suspended)) =
+            self.windows.get(&window_id).and_then(|win| {
+                let target = win.tabs.iter().find(|t| t.id == tab_id)?;
+                let ntp = webview::is_newtab_url(&target.url);
+                Some((
+                    win.active_tab,
+                    ntp,
+                    !ntp && (target.webview.is_none() || target.sleep_state == TabSleepState::Unloaded),
+                    target.url.clone(),
+                    target.sleep_state == TabSleepState::Suspended,
+                ))
+            })
+        else {
+            return;
+        };
+
+        if prev_id == Some(tab_id) && !needs_recreate && !was_suspended {
+            if let Some(win) = self.windows.get(&window_id) {
+                win.sync_layout();
+                if is_ntp {
+                    let _ = win.chrome.focus();
+                } else if let Some(active) = win.active_tab_ref() {
+                    if let Some(wv) = &active.webview {
+                        wv.set_memory_usage_low(false);
+                        let _ = wv.set_visible(true);
+                        let _ = wv.focus();
+                    }
+                }
+            }
+            return;
+        }
+
+        // Hide previous active tab and immediately apply Low memory target unless audible.
+        if let Some(old_id) = prev_id {
+            if old_id != tab_id {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(old) = win.tab_mut(old_id) {
+                        old.last_active = Instant::now();
+                        if let Some(wv) = &old.webview {
+                            let _ = wv.set_visible(false);
+                            if !old.is_audible && !wv.is_playing_audio() {
+                                wv.set_memory_usage_low(true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recreate Content WebView on demand only for non-NTP unloaded tabs.
+        let recreated_wv = if needs_recreate {
+            self.build_content_webview(window_id, tab_id, &recreate_url, true)
+        } else {
+            None
+        };
+
+        if let Some(win) = self.windows.get_mut(&window_id) {
+            win.active_tab = Some(tab_id);
+            win.autocomplete_height_px = 0;
+
+            if let Some(tab) = win.tab_mut(tab_id) {
+                tab.last_active = Instant::now();
+                if is_ntp {
+                    drop(tab.webview.take());
+                    tab.sleep_state = TabSleepState::Active;
+                } else if let Some(wv) = recreated_wv {
+                    tab.webview = Some(wv);
+                    tab.sleep_state = TabSleepState::Active;
+                    tab.is_loading = true;
+                    tab.shields_blocked = 0;
+                } else if was_suspended {
+                    if let Some(wv) = &tab.webview {
+                        wv.resume();
+                    }
+                    tab.sleep_state = TabSleepState::Active;
+                } else if let Some(wv) = &tab.webview {
+                    wv.set_memory_usage_low(false);
+                    let _ = wv.set_visible(true);
+                }
+            }
+
+            win.sync_layout();
+            if is_ntp {
+                let _ = win.chrome.focus();
+            } else if let Some(active) = win.active_tab_ref() {
+                if let Some(wv) = &active.webview {
+                    let _ = wv.focus();
+                }
+            }
+        }
+
+        if needs_recreate {
+            self.run_memory_saver_tick_inner(false);
+        }
+
+        self.push_tabs_updated(window_id);
+        self.push_active_shields_update(window_id);
+    }
+
+    fn close_tab(
+        &mut self,
+        window_id: WindowId,
+        tab_id: TabId,
+        control_flow: &mut ControlFlow,
+    ) {
+        self.flush_pending_stats();
+
+        let (next_active, dropped_webview) = {
+            let Some(win) = self.windows.get_mut(&window_id) else {
+                return;
+            };
+            let Some(idx) = win.tabs.iter().position(|t| t.id == tab_id) else {
+                return;
+            };
+            let was_active = win.active_tab == Some(tab_id);
+            let removed = win.tabs.remove(idx);
+            let had_wv = removed.webview.is_some();
+            drop(removed);
+
+            let next = if win.tabs.is_empty() {
+                win.active_tab = None;
+                None
+            } else if was_active {
+                let next_idx = idx.min(win.tabs.len() - 1);
+                Some(win.tabs[next_idx].id)
+            } else {
+                win.active_tab
+            };
+            (next, had_wv)
+        };
+
+        let is_empty = self
+            .windows
+            .get(&window_id)
+            .map(|w| w.tabs.is_empty())
+            .unwrap_or(true);
+
+        if is_empty {
+            self.close_window(window_id, control_flow);
+            return;
+        }
+
+        if let Some(next_id) = next_active {
+            let currently_active = self.windows.get(&window_id).and_then(|w| w.active_tab);
+            if currently_active != Some(next_id) {
+                self.select_tab(window_id, next_id);
+                if dropped_webview {
+                    webview::trim_process_tree_memory();
+                    self.push_memory_info();
+                }
+                return;
+            }
+        }
+
+        if dropped_webview {
+            webview::trim_process_tree_memory();
+        }
+        self.push_tabs_updated(window_id);
+        self.push_active_shields_update(window_id);
+        self.push_memory_info();
+    }
+
+    fn close_window(&mut self, window_id: WindowId, control_flow: &mut ControlFlow) {
+        self.flush_pending_stats();
+
+        if let Some(win) = self.windows.remove(&window_id) {
+            self.tao_to_win.remove(&win.tao_id);
+            drop(win);
+        }
+        if self.windows.is_empty() {
+            *control_flow = ControlFlow::Exit;
+        } else {
+            webview::trim_process_tree_memory();
+            self.push_memory_info();
+        }
+    }
+
+    fn cycle_tab(&mut self, window_id: WindowId, delta: isize) {
+        let next_id = self.windows.get(&window_id).and_then(|win| {
+            let len = win.tabs.len();
+            if len <= 1 {
+                return None;
+            }
+            let cur = win
+                .active_tab
+                .and_then(|id| win.tabs.iter().position(|t| t.id == id))
+                .unwrap_or(0);
+            let next = (cur as isize + delta).rem_euclid(len as isize) as usize;
+            Some(win.tabs[next].id)
+        });
+
+        if let Some(tab_id) = next_id {
+            self.select_tab(window_id, tab_id);
+        }
+    }
+
+    fn navigate_active_tab(&mut self, window_id: WindowId, raw_input: &str) {
+        self.flush_pending_stats();
+
+        let Some(active_id) = self.windows.get(&window_id).and_then(|w| w.active_tab) else {
+            self.open_tab(window_id, Some(raw_input.to_string()), true);
+            return;
+        };
+
+        let mut target_url =
+            config::normalize_omnibox_input(raw_input, &self.settings.search_engine);
+
+        // Pre-upgrade HTTP -> HTTPS when enabled & site shields are active.
+        if !webview::is_internal_or_chrome_url(&target_url)
+            && self.https_upgrade_enabled.load(Ordering::Relaxed)
+            && self.shields.is_shields_enabled_for(&target_url)
+        {
+            if let Some(upgraded) = shields::maybe_upgrade_https(&target_url, true) {
+                target_url = upgraded;
+                self.buffer_https_upgrade(window_id, active_id);
+            }
+        }
+
+        let is_ntp = webview::is_newtab_url(&target_url);
+
+        // Zero-WebView NTP: navigating back to `brave://newtab` drops the Content WebView immediately!
+        if is_ntp {
+            let mut dropped_wv = false;
+            if let Some(win) = self.windows.get_mut(&window_id) {
+                win.autocomplete_height_px = 0;
+                if let Some(tab) = win.tab_mut(active_id) {
+                    dropped_wv = tab.webview.take().is_some();
+                    tab.url = NEWTAB_URL.to_string();
+                    tab.title = "New Tab".to_string();
+                    tab.shields_blocked = 0;
+                    tab.is_loading = false;
+                    tab.is_audible = false;
+                    tab.can_go_back = false;
+                    tab.can_go_forward = false;
+                    tab.sleep_state = TabSleepState::Active;
+                    tab.last_active = Instant::now();
+                }
+                win.sync_layout();
+                let _ = win.chrome.focus();
+            }
+            if dropped_wv {
+                webview::trim_process_tree_memory();
+                self.push_memory_info();
+            }
+            self.push_tabs_updated(window_id);
+            self.push_active_shields_update(window_id);
+            return;
+        }
+
+        let needs_create = self
+            .windows
+            .get(&window_id)
+            .and_then(|w| w.active_tab_ref())
+            .map(|t| t.webview.is_none())
+            .unwrap_or(false);
+
+        let created = if needs_create {
+            self.build_content_webview(window_id, active_id, &target_url, true)
+        } else {
+            None
+        };
+
+        if let Some(win) = self.windows.get_mut(&window_id) {
+            win.autocomplete_height_px = 0;
+            if let Some(tab) = win.tab_mut(active_id) {
+                tab.url = target_url.clone();
+                tab.shields_blocked = 0;
+                tab.is_loading = true;
+                tab.sleep_state = TabSleepState::Active;
+                tab.last_active = Instant::now();
+
+                if let Some(wv) = created {
+                    tab.webview = Some(wv);
+                } else if let Some(wv) = &tab.webview {
+                    wv.set_memory_usage_low(false);
+                    let _ = wv.load_url(&target_url);
+                }
+            }
+            win.sync_layout();
+            if let Some(active) = win.active_tab_ref() {
+                if let Some(wv) = &active.webview {
+                    let _ = wv.focus();
+                }
+            }
+        }
+
+        if needs_create {
+            self.run_memory_saver_tick_inner(false);
+        }
+
+        self.push_tabs_updated(window_id);
+        self.push_active_shields_update(window_id);
+    }
+
+    fn buffer_https_upgrade(&mut self, window_id: WindowId, tab_id: TabId) {
+        let is_private = self
+            .windows
+            .get(&window_id)
+            .map(|w| w.is_private)
+            .unwrap_or(false);
+
+        if let Ok(mut guard) = self.shared_stats.write() {
+            guard.https_upgrades = guard.https_upgrades.saturating_add(1);
+        }
+
+        if !is_private {
+            self.pending_stats.db_https_upgrades =
+                self.pending_stats.db_https_upgrades.saturating_add(1);
+        }
+        self.pending_stats.dirty_tabs.insert((window_id, tab_id));
+        self.pending_stats.ntp_stats_dirty = true;
+        self.schedule_stats_flush();
+    }
+
+    fn handle_shield_blocked(&mut self, window_id: WindowId, tab_id: TabId, kind: BlockKind) {
+        let is_private = match self.windows.get_mut(&window_id) {
+            Some(win) => {
+                if let Some(tab) = win.tab_mut(tab_id) {
+                    tab.shields_blocked = tab.shields_blocked.saturating_add(1);
+                }
+                win.is_private
+            }
+            None => return,
+        };
+
+        let (ads_delta, trackers_delta) = match kind {
+            BlockKind::Ad => (1u64, 0u64),
+            BlockKind::Tracker => (0u64, 1u64),
+        };
+
+        if let Ok(mut guard) = self.shared_stats.write() {
+            guard.ads_blocked = guard.ads_blocked.saturating_add(ads_delta);
+            guard.trackers_blocked = guard.trackers_blocked.saturating_add(trackers_delta);
+            guard.total_blocked = guard.total_blocked.saturating_add(ads_delta + trackers_delta);
+        }
+
+        if !is_private {
+            self.pending_stats.db_ads = self.pending_stats.db_ads.saturating_add(ads_delta);
+            self.pending_stats.db_trackers =
+                self.pending_stats.db_trackers.saturating_add(trackers_delta);
+        }
+
+        self.pending_stats.dirty_tabs.insert((window_id, tab_id));
+        self.pending_stats.ntp_stats_dirty = true;
+        self.schedule_stats_flush();
+    }
+
+    fn collect_tab_activities(&mut self) -> (Vec<TabActivity>, HashMap<TabId, WindowId>) {
+        let mut activities = Vec::new();
+        let mut tab_owner: HashMap<TabId, WindowId> = HashMap::new();
+        let now = Instant::now();
+
+        for (&win_id, win) in &mut self.windows {
+            for tab in &mut win.tabs {
+                let is_active = win.active_tab == Some(tab.id);
+                if let Some(wv) = &tab.webview {
+                    tab.is_audible = wv.is_playing_audio();
+                } else {
+                    tab.is_audible = false;
+                }
+                if is_active {
+                    tab.last_active = now;
+                }
+
+                activities.push(TabActivity {
+                    id: tab.id,
+                    url: tab.url.clone(),
+                    state: tab.sleep_state,
+                    last_active: tab.last_active,
+                    is_active,
+                    is_audible: tab.is_audible,
+                    is_pinned: tab.is_pinned,
+                });
+                tab_owner.insert(tab.id, win_id);
+            }
+        }
+
+        (activities, tab_owner)
+    }
+
+    fn apply_sleep_actions(
+        &mut self,
+        actions: Vec<SleepAction>,
+        tab_owner: &HashMap<TabId, WindowId>,
+    ) -> HashSet<WindowId> {
+        let mut dirty_windows: HashSet<WindowId> = HashSet::new();
+        for action in actions {
+            match action {
+                SleepAction::Suspend(tab_id) => {
+                    if let Some(&win_id) = tab_owner.get(&tab_id) {
+                        if let Some(win) = self.windows.get_mut(&win_id) {
+                            if let Some(tab) = win.tab_mut(tab_id) {
+                                if let Some(wv) = &tab.webview {
+                                    wv.suspend();
+                                }
+                                tab.sleep_state = TabSleepState::Suspended;
+                                dirty_windows.insert(win_id);
+                            }
+                        }
+                    }
+                }
+                SleepAction::Unload(tab_id) => {
+                    if let Some(&win_id) = tab_owner.get(&tab_id) {
+                        if let Some(win) = self.windows.get_mut(&win_id) {
+                            if let Some(tab) = win.tab_mut(tab_id) {
+                                // Drop ChildWebView immediately so WebView2 frees renderer RAM.
+                                drop(tab.webview.take());
+                                tab.sleep_state = TabSleepState::Unloaded;
+                                tab.is_loading = false;
+                                tab.is_audible = false;
+                                dirty_windows.insert(win_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        dirty_windows
+    }
+
+    fn run_memory_saver_tick_inner(&mut self, flush_stats: bool) {
+        if flush_stats {
+            self.flush_pending_stats();
+        }
+
+        let (activities, tab_owner) = self.collect_tab_activities();
+        let actions = self.memory_saver.evaluate(Instant::now(), &activities);
+        if actions.is_empty() {
+            return;
+        }
+
+        let dirty_windows = self.apply_sleep_actions(actions, &tab_owner);
+        if !dirty_windows.is_empty() {
+            webview::trim_process_tree_memory();
+            for win_id in dirty_windows {
+                self.push_tabs_updated(win_id);
+            }
+            self.push_memory_info();
+        }
+    }
+
+    /// One-click "Free RAM Now": force-unload all inactive, unprotected tabs
+    /// and trim process-tree working sets back to Windows.
+    fn sleep_inactive_tabs_now(&mut self) {
+        self.flush_pending_stats();
+
+        let (activities, tab_owner) = self.collect_tab_activities();
+        let actions = self.memory_saver.force_unload_inactive(&activities);
+        let dirty_windows = self.apply_sleep_actions(actions, &tab_owner);
+
+        // Always trim working sets on explicit user request so RAM drops immediately.
+        webview::trim_process_tree_memory();
+
+        for win_id in dirty_windows {
+            self.push_tabs_updated(win_id);
+        }
+        self.push_memory_info();
+    }
+
+    fn compute_memory_info(&self) -> MemoryInfo {
+        let mut active_tabs = 0u32;
+        let mut suspended_tabs = 0u32;
+        let mut unloaded_tabs = 0u32;
+        for win in self.windows.values() {
+            for tab in &win.tabs {
+                match tab.sleep_state {
+                    TabSleepState::Active => active_tabs += 1,
+                    TabSleepState::Suspended => suspended_tabs += 1,
+                    TabSleepState::Unloaded => unloaded_tabs += 1,
+                }
+            }
+        }
+        let (process_count, total_working_set_mb, total_private_mb) =
+            webview::sample_process_tree_memory();
+        MemoryInfo {
+            total_working_set_mb,
+            total_private_mb,
+            process_count,
+            active_tabs,
+            suspended_tabs,
+            unloaded_tabs,
+        }
+    }
+
+    fn push_memory_info(&self) {
+        if self.windows.is_empty() {
+            return;
+        }
+        let memory = self.compute_memory_info();
+        let event = UiEvent::MemoryUpdated { memory };
+        for win in self.windows.values() {
+            win.emit_chrome(&event);
+        }
+    }
+
+    fn update_eco_qos(&self) {
+        let any_focused = self.windows.values().any(|w| w.is_focused);
+        webview::set_process_eco_qos(!any_focused);
+        if !any_focused {
+            let all_minimized = self
+                .windows
+                .values()
+                .all(|w| w.window.is_minimized() || w.window.inner_size().width == 0);
+            if all_minimized {
+                webview::trim_process_tree_memory();
+            }
+        }
+    }
+
+    fn push_init_state(&self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let active_url = win
+            .active_tab_ref()
+            .map(|t| t.url.as_str())
+            .unwrap_or(NEWTAB_URL);
+        let event = UiEvent::InitState {
+            window_id,
+            is_private: win.is_private,
+            is_maximized: win.window.is_maximized(),
+            tabs: win.summaries(&self.shields),
+            active_tab_id: win.active_tab,
+            side_panel: win.side_panel,
+            stats: self.current_stats(),
+            settings: self.settings.clone(),
+            is_portable: self.config.portable,
+            data_dir: self.config.data_dir.display().to_string(),
+            is_current_bookmarked: self.is_url_bookmarked(active_url),
+        };
+        win.emit_chrome(&event);
+        win.emit_chrome(&UiEvent::MemoryUpdated {
+            memory: self.compute_memory_info(),
+        });
+    }
+
+    fn push_tabs_updated(&self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let active_url = win
+            .active_tab_ref()
+            .map(|t| t.url.as_str())
+            .unwrap_or(NEWTAB_URL);
+        let event = UiEvent::TabsUpdated {
+            tabs: win.summaries(&self.shields),
+            active_tab_id: win.active_tab,
+            is_current_bookmarked: self.is_url_bookmarked(active_url),
+        };
+        win.emit_chrome(&event);
+    }
+
+    fn push_single_tab_updated(&self, window_id: WindowId, tab_id: TabId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        let summary = tab.to_summary(win.active_tab == Some(tab_id), &self.shields);
+        win.emit_chrome(&UiEvent::TabUpdated { tab: summary });
+    }
+
+    fn push_active_shields_update(&self, window_id: WindowId) {
+        let active_id = self.windows.get(&window_id).and_then(|w| w.active_tab);
+        if let Some(tab_id) = active_id {
+            self.push_shields_update_for_tab(window_id, tab_id);
+        }
+    }
+
+    fn push_shields_update_for_tab(&self, window_id: WindowId, tab_id: TabId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+
+        let domain = if webview::is_internal_or_chrome_url(&tab.url) {
+            String::new()
+        } else {
+            config::extract_domain(&tab.url).unwrap_or_default()
+        };
+        let site_enabled = if domain.is_empty() {
+            self.shields.default_enabled()
+        } else {
+            self.shields.is_shields_enabled_for(&domain)
+        };
+
+        win.emit_chrome(&UiEvent::ShieldsUpdated {
+            tab_id,
+            domain,
+            site_enabled,
+            tab_blocked: tab.shields_blocked,
+            stats: self.current_stats(),
+        });
+    }
+
+    fn push_bookmarks_list(&self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let bookmarks = self.storage.list_bookmarks().unwrap_or_default();
+        let active_url = win
+            .active_tab_ref()
+            .map(|t| t.url.as_str())
+            .unwrap_or(NEWTAB_URL);
+        win.emit_chrome(&UiEvent::BookmarksList {
+            bookmarks,
+            is_current_bookmarked: self.is_url_bookmarked(active_url),
+        });
+    }
+
+    fn push_history_list(&self, window_id: WindowId, query: Option<&str>, limit: usize) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let entries = self.storage.list_history(query, limit).unwrap_or_default();
+        win.emit_chrome(&UiEvent::HistoryList { entries });
+    }
+
+    fn broadcast_stats_to_ntps(&self, stats: ShieldStats) {
+        let event = UiEvent::StatsUpdated { stats };
+        for win in self.windows.values() {
+            win.emit_to_ntp_tabs(&event);
+        }
+    }
+
+    fn handle_shortcut(
+        &mut self,
+        window_id: WindowId,
+        shortcut: BrowserShortcut,
+        target: &EventLoopWindowTarget<AppEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        match shortcut {
+            BrowserShortcut::NewTab => {
+                self.open_tab(window_id, None, true);
+            }
+            BrowserShortcut::CloseTab => {
+                if let Some(active_id) = self.windows.get(&window_id).and_then(|w| w.active_tab) {
+                    self.close_tab(window_id, active_id, control_flow);
+                }
+            }
+            BrowserShortcut::NewWindow => {
+                let _ = self.create_window(target, false, None);
+            }
+            BrowserShortcut::NewPrivateWindow => {
+                let _ = self.create_window(target, true, None);
+            }
+            BrowserShortcut::FocusOmnibox => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    let _ = win.chrome.focus();
+                    win.emit_chrome(&UiEvent::FocusOmnibox);
+                }
+            }
+            BrowserShortcut::NextTab => self.cycle_tab(window_id, 1),
+            BrowserShortcut::PrevTab => self.cycle_tab(window_id, -1),
+            BrowserShortcut::Reload => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.reload();
+                        }
+                    }
+                }
+            }
+            BrowserShortcut::GoBack => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.go_back();
+                        }
+                    }
+                }
+            }
+            BrowserShortcut::GoForward => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.go_forward();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_ipc_command(
+        &mut self,
+        window_id: WindowId,
+        from_ntp_tab: Option<TabId>,
+        raw: &str,
+        target: &EventLoopWindowTarget<AppEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        let Ok(cmd) = serde_json::from_str::<IpcCommand>(raw) else {
+            return;
+        };
+
+        // Any legacy content-side NTP WebView is restricted to safe NTP commands only.
+        if from_ntp_tab.is_some()
+            && !matches!(cmd, IpcCommand::Navigate { .. } | IpcCommand::NtpReady)
+        {
+            return;
+        }
+
+        match cmd {
+            IpcCommand::StartWindowDrag => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    let _ = win.window.drag_window();
+                }
+            }
+            IpcCommand::MinimizeWindow => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.window.set_minimized(true);
+                }
+            }
+            IpcCommand::ToggleMaximizeWindow => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    let next = !win.window.is_maximized();
+                    win.window.set_maximized(next);
+                    win.last_maximized = next;
+                    webview::update_window_corners(&win.window, next);
+                    win.emit_chrome(&UiEvent::WindowStateChanged { is_maximized: next });
+                }
+            }
+            IpcCommand::CloseWindow => {
+                self.close_window(window_id, control_flow);
+            }
+            IpcCommand::NewWindow => {
+                let _ = self.create_window(target, false, None);
+            }
+            IpcCommand::NewPrivateWindow => {
+                let _ = self.create_window(target, true, None);
+            }
+            IpcCommand::NewTab { url } => {
+                self.open_tab(window_id, url, true);
+            }
+            IpcCommand::CloseTab { tab_id } => {
+                self.close_tab(window_id, tab_id, control_flow);
+            }
+            IpcCommand::SelectTab { tab_id } => {
+                self.select_tab(window_id, tab_id);
+            }
+            IpcCommand::TogglePinTab { tab_id } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        tab.is_pinned = !tab.is_pinned;
+                    }
+                }
+                self.push_tabs_updated(window_id);
+            }
+            IpcCommand::Navigate { input } => {
+                self.navigate_active_tab(window_id, &input);
+            }
+            IpcCommand::GoBack => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.go_back();
+                        }
+                    }
+                }
+            }
+            IpcCommand::GoForward => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.go_forward();
+                        }
+                    }
+                }
+            }
+            IpcCommand::Reload => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(active_id) = win.active_tab {
+                        if let Some(tab) = win.tab_mut(active_id) {
+                            tab.shields_blocked = 0;
+                            if let Some(wv) = &tab.webview {
+                                let _ = wv.reload();
+                            }
+                        }
+                    }
+                }
+            }
+            IpcCommand::StopLoading => {
+                let active_id = if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(active_id) = win.active_tab {
+                        if let Some(tab) = win.tab_mut(active_id) {
+                            tab.is_loading = false;
+                            if let Some(wv) = &tab.webview {
+                                wv.stop();
+                            }
+                        }
+                        Some(active_id)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(tab_id) = active_id {
+                    self.push_single_tab_updated(window_id, tab_id);
+                }
+            }
+            IpcCommand::AutocompleteQuery { query } => {
+                let suggestions = self.storage.autocomplete(&query, 8).unwrap_or_default();
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::AutocompleteResults { query, suggestions });
+                }
+            }
+            IpcCommand::AutocompleteExpanded { height_px } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    let clamped = height_px.min(MAX_AUTOCOMPLETE_HEIGHT);
+                    if win.autocomplete_height_px != clamped {
+                        win.autocomplete_height_px = clamped;
+                        win.sync_layout();
+                    }
+                }
+            }
+            IpcCommand::ToggleSidePanel { panel } => {
+                self.flush_pending_stats();
+
+                let new_panel = if let Some(win) = self.windows.get_mut(&window_id) {
+                    win.side_panel = if win.side_panel == panel {
+                        SidePanelKind::None
+                    } else {
+                        panel
+                    };
+                    win.sync_layout();
+                    win.emit_chrome(&UiEvent::SidePanelChanged {
+                        panel: win.side_panel,
+                    });
+                    win.side_panel
+                } else {
+                    return;
+                };
+
+                match new_panel {
+                    SidePanelKind::Shields => self.push_active_shields_update(window_id),
+                    SidePanelKind::Bookmarks => self.push_bookmarks_list(window_id),
+                    SidePanelKind::History => self.push_history_list(window_id, None, 100),
+                    SidePanelKind::Settings => {
+                        if let Some(win) = self.windows.get(&window_id) {
+                            win.emit_chrome(&UiEvent::SettingsUpdated {
+                                settings: self.settings.clone(),
+                            });
+                            win.emit_chrome(&UiEvent::MemoryUpdated {
+                                memory: self.compute_memory_info(),
+                            });
+                        }
+                    }
+                    SidePanelKind::None => {}
+                }
+            }
+            IpcCommand::ToggleSiteShields { domain, enabled } => {
+                self.flush_pending_stats();
+
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+
+                self.shields.set_site_shields(&domain, enabled);
+                if !is_private {
+                    let _ = self.storage.set_site_shields(&domain, enabled);
+                }
+
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(active_id) = win.active_tab {
+                        if let Some(tab) = win.tab_mut(active_id) {
+                            let tab_domain = config::extract_domain(&tab.url).unwrap_or_default();
+                            if tab_domain.eq_ignore_ascii_case(&domain) {
+                                tab.shields_blocked = 0;
+                                if let Some(wv) = &tab.webview {
+                                    let _ = wv.reload();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let all_ids: Vec<WindowId> = self.windows.keys().copied().collect();
+                for wid in all_ids {
+                    self.push_tabs_updated(wid);
+                    self.push_active_shields_update(wid);
+                }
+            }
+            IpcCommand::AddBookmark { title, url, folder } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                if !is_private && !webview::is_internal_or_chrome_url(&url) {
+                    let _ = self.storage.add_bookmark(&title, &url, folder.as_deref());
+                }
+                self.push_bookmarks_list(window_id);
+                self.push_tabs_updated(window_id);
+            }
+            IpcCommand::RemoveBookmark { id } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                if !is_private {
+                    let _ = self.storage.remove_bookmark(id);
+                }
+                self.push_bookmarks_list(window_id);
+                self.push_tabs_updated(window_id);
+            }
+            IpcCommand::ToggleCurrentBookmark => {
+                let info = self.windows.get(&window_id).and_then(|win| {
+                    let tab = win.active_tab_ref()?;
+                    Some((win.is_private, tab.title.clone(), tab.url.clone()))
+                });
+                if let Some((is_private, title, url)) = info {
+                    if !is_private && !webview::is_internal_or_chrome_url(&url) {
+                        if self.is_url_bookmarked(&url) {
+                            let _ = self.storage.remove_bookmark_by_url(&url);
+                        } else {
+                            let _ = self.storage.add_bookmark(&title, &url, None);
+                        }
+                    }
+                    self.push_bookmarks_list(window_id);
+                    self.push_tabs_updated(window_id);
+                }
+            }
+            IpcCommand::ListBookmarks => {
+                self.push_bookmarks_list(window_id);
+            }
+            IpcCommand::ListHistory { query, limit } => {
+                self.push_history_list(window_id, query.as_deref(), limit.unwrap_or(100));
+            }
+            IpcCommand::ClearHistory => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                if !is_private {
+                    let _ = self.storage.clear_history();
+                }
+                self.push_history_list(window_id, None, 100);
+            }
+            IpcCommand::UpdateSettings { settings } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+
+                self.settings = settings.clone();
+                self.shields
+                    .set_default_enabled(settings.shields_enabled_default);
+                self.https_upgrade_enabled
+                    .store(settings.https_upgrade_enabled, Ordering::Relaxed);
+                self.memory_saver.apply_settings(&settings);
+
+                if !is_private {
+                    let _ = self.storage.save_settings(&settings);
+                }
+
+                let event = UiEvent::SettingsUpdated { settings };
+                let all_ids: Vec<WindowId> = self.windows.keys().copied().collect();
+                for wid in all_ids {
+                    if let Some(win) = self.windows.get(&wid) {
+                        win.emit_chrome(&event);
+                    }
+                    self.push_tabs_updated(wid);
+                    self.push_active_shields_update(wid);
+                }
+            }
+            IpcCommand::SleepInactiveTabs => {
+                self.sleep_inactive_tabs_now();
+            }
+            IpcCommand::UiReady => {
+                self.flush_pending_stats();
+                self.push_init_state(window_id);
+            }
+            IpcCommand::NtpReady => {
+                self.flush_pending_stats();
+                let stats = self.current_stats();
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_to_ntp_tabs(&UiEvent::StatsUpdated { stats });
+                }
+            }
+        }
+    }
+
+    fn handle_app_event(
+        &mut self,
+        event: AppEvent,
+        target: &EventLoopWindowTarget<AppEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        match event {
+            AppEvent::IpcCommand {
+                window_id,
+                from_ntp_tab,
+                raw,
+            } => {
+                self.handle_ipc_command(window_id, from_ntp_tab, &raw, target, control_flow);
+            }
+            AppEvent::TabTitleChanged {
+                window_id,
+                tab_id,
+                title,
+            } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        if !title.trim().is_empty() {
+                            tab.title = title;
+                        }
+                    }
+                }
+                self.push_single_tab_updated(window_id, tab_id);
+            }
+            AppEvent::TabPageLoad {
+                window_id,
+                tab_id,
+                event,
+                url,
+            } => {
+                let mut record_history_info: Option<(String, String)> = None;
+                let mut is_active_tab = false;
+
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    let is_private = win.is_private;
+                    is_active_tab = win.active_tab == Some(tab_id);
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        let domain_changed =
+                            config::extract_domain(&tab.url) != config::extract_domain(&url);
+
+                        match event {
+                            PageLoadEvent::Started => {
+                                tab.is_loading = !webview::is_newtab_url(&url);
+                                if domain_changed {
+                                    tab.shields_blocked = 0;
+                                }
+                                tab.url = url;
+                            }
+                            PageLoadEvent::Finished => {
+                                tab.is_loading = false;
+                                tab.url = url.clone();
+                                if let Some(wv) = &tab.webview {
+                                    tab.can_go_back = wv.can_go_back();
+                                    tab.can_go_forward = wv.can_go_forward();
+                                }
+                                if webview::is_newtab_url(&url) {
+                                    tab.title = "New Tab".to_string();
+                                } else if !is_private && !webview::is_internal_or_chrome_url(&url) {
+                                    let title = if tab.title.is_empty() || tab.title == "New Tab" {
+                                        config::extract_domain(&url).unwrap_or_else(|| url.clone())
+                                    } else {
+                                        tab.title.clone()
+                                    };
+                                    record_history_info = Some((title, url));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Some((t, u)) = record_history_info {
+                    let _ = self.storage.record_visit(&t, &u);
+                }
+
+                if matches!(event, PageLoadEvent::Finished) {
+                    self.flush_pending_stats();
+                }
+
+                if is_active_tab {
+                    self.push_tabs_updated(window_id);
+                    self.push_active_shields_update(window_id);
+                } else {
+                    self.push_single_tab_updated(window_id, tab_id);
+                }
+            }
+            AppEvent::TabSourceChanged {
+                window_id,
+                tab_id,
+                url,
+            } => {
+                let mut is_active_tab = false;
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    is_active_tab = win.active_tab == Some(tab_id);
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        if tab.url != url {
+                            if config::extract_domain(&tab.url) != config::extract_domain(&url) {
+                                tab.shields_blocked = 0;
+                            }
+                            tab.url = url;
+                        }
+                    }
+                }
+                if is_active_tab {
+                    self.push_tabs_updated(window_id);
+                    self.push_active_shields_update(window_id);
+                } else {
+                    self.push_single_tab_updated(window_id, tab_id);
+                }
+            }
+            AppEvent::TabHistoryChanged {
+                window_id,
+                tab_id,
+                can_go_back,
+                can_go_forward,
+            } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        tab.can_go_back = can_go_back;
+                        tab.can_go_forward = can_go_forward;
+                    }
+                }
+                self.push_single_tab_updated(window_id, tab_id);
+            }
+            AppEvent::TabAudioChanged {
+                window_id,
+                tab_id,
+                is_audible,
+            } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        tab.is_audible = is_audible;
+                    }
+                }
+                self.push_single_tab_updated(window_id, tab_id);
+            }
+            AppEvent::ShieldBlocked {
+                window_id,
+                tab_id,
+                kind,
+            } => {
+                self.handle_shield_blocked(window_id, tab_id, kind);
+            }
+            AppEvent::HttpsUpgrade {
+                window_id,
+                tab_id,
+                upgraded_url,
+            } => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    if let Some(tab) = win.tab_mut(tab_id) {
+                        tab.url = upgraded_url.clone();
+                        if let Some(wv) = &tab.webview {
+                            let _ = wv.load_url(&upgraded_url);
+                        }
+                    }
+                }
+                self.buffer_https_upgrade(window_id, tab_id);
+            }
+            AppEvent::OpenUrlInNewTab { window_id, url } => {
+                self.open_tab(window_id, Some(url), true);
+            }
+            AppEvent::Shortcut {
+                window_id,
+                shortcut,
+            } => {
+                self.handle_shortcut(window_id, shortcut, target, control_flow);
+            }
+            AppEvent::FlushShieldsStats => {
+                self.flush_pending_stats();
+            }
+            AppEvent::MemoryStatsTick => {
+                self.push_memory_info();
+            }
+            AppEvent::MemorySaverTick => {
+                self.run_memory_saver_tick_inner(true);
+            }
+        }
+    }
+}
+
+/// Entry point launching the multi-window `tao` event loop.
+pub fn run(config: AppConfig) -> Result<(), String> {
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let (flush_tx, flush_rx) = mpsc::channel::<()>();
+
+    let mut app = BrowserApp::new(config, proxy.clone(), flush_tx)?;
+    app.create_window(&event_loop, false, None)?;
+
+    // Single lightweight background scheduler handling:
+    // - 150ms coalesced Shields stats flushes (zero busy-wait when idle)
+    // - 4s live process-tree RAM telemetry updates
+    // - 15s periodic Memory Saver ticks
+    let _ = std::thread::Builder::new()
+        .name("brave-scheduler".to_string())
+        .spawn(move || {
+            let now = Instant::now();
+            let mut next_mem_tick = now + MEMORY_SAVER_TICK_INTERVAL;
+            let mut next_stats_tick = now + MEMORY_STATS_TICK_INTERVAL;
+            let mut pending_flush: Option<Instant> = None;
+
+            loop {
+                let now = Instant::now();
+                let mut next_deadline = next_mem_tick.min(next_stats_tick);
+                if let Some(flush_at) = pending_flush {
+                    next_deadline = next_deadline.min(flush_at);
+                }
+                let wait = next_deadline.saturating_duration_since(now);
+
+                match flush_rx.recv_timeout(wait) {
+                    Ok(()) => {
+                        if pending_flush.is_none() {
+                            pending_flush = Some(Instant::now() + STATS_FLUSH_COALESCE_INTERVAL);
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+
+                let now = Instant::now();
+                if pending_flush.is_some_and(|deadline| now >= deadline) {
+                    pending_flush = None;
+                    if proxy.send_event(AppEvent::FlushShieldsStats).is_err() {
+                        break;
+                    }
+                }
+                if now >= next_stats_tick {
+                    next_stats_tick = now + MEMORY_STATS_TICK_INTERVAL;
+                    if proxy.send_event(AppEvent::MemoryStatsTick).is_err() {
+                        break;
+                    }
+                }
+                if now >= next_mem_tick {
+                    next_mem_tick = now + MEMORY_SAVER_TICK_INTERVAL;
+                    if proxy.send_event(AppEvent::MemorySaverTick).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+    event_loop.run(move |event, target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::WindowEvent {
+                window_id: tao_id,
+                event: win_event,
+                ..
+            } => {
+                let Some(&window_id) = app.tao_to_win.get(&tao_id) else {
+                    return;
+                };
+
+                match win_event {
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        if let Some(win) = app.windows.get_mut(&window_id) {
+                            win.sync_layout();
+                            let is_max = win.window.is_maximized();
+                            if is_max != win.last_maximized {
+                                win.last_maximized = is_max;
+                                webview::update_window_corners(&win.window, is_max);
+                                win.emit_chrome(&UiEvent::WindowStateChanged {
+                                    is_maximized: is_max,
+                                });
+                            }
+                        }
+                    }
+                    WindowEvent::Focused(focused) => {
+                        if let Some(win) = app.windows.get_mut(&window_id) {
+                            win.is_focused = focused;
+                        }
+                        app.update_eco_qos();
+                    }
+                    WindowEvent::CloseRequested => {
+                        app.close_window(window_id, control_flow);
+                    }
+                    WindowEvent::ModifiersChanged(mods) => {
+                        if let Some(win) = app.windows.get_mut(&window_id) {
+                            win.modifiers = mods;
+                        }
+                    }
+                    WindowEvent::KeyboardInput { event: key_ev, .. }
+                        if key_ev.state == ElementState::Pressed =>
+                    {
+                        let mods = app
+                            .windows
+                            .get(&window_id)
+                            .map(|w| w.modifiers)
+                            .unwrap_or_default();
+                        if let Some(shortcut) = match_tao_shortcut(key_ev.physical_key, mods) {
+                            app.handle_shortcut(window_id, shortcut, target, control_flow);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::UserEvent(app_event) => {
+                app.handle_app_event(app_event, target, control_flow);
+            }
+            Event::LoopDestroyed => {
+                app.flush_pending_stats();
+            }
+            _ => {}
+        }
+    });
+}
+
+fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShortcut> {
+    let ctrl = mods.control_key();
+    let shift = mods.shift_key();
+    let alt = mods.alt_key();
+
+    if ctrl && !alt {
+        return match (code, shift) {
+            (KeyCode::KeyT, false) => Some(BrowserShortcut::NewTab),
+            (KeyCode::KeyW, false) => Some(BrowserShortcut::CloseTab),
+            (KeyCode::KeyN, true) => Some(BrowserShortcut::NewPrivateWindow),
+            (KeyCode::KeyN, false) => Some(BrowserShortcut::NewWindow),
+            (KeyCode::KeyL, false) => Some(BrowserShortcut::FocusOmnibox),
+            (KeyCode::KeyR, false) => Some(BrowserShortcut::Reload),
+            (KeyCode::Tab, false) => Some(BrowserShortcut::NextTab),
+            (KeyCode::Tab, true) => Some(BrowserShortcut::PrevTab),
+            _ => None,
+        };
+    }
+
+    if !ctrl && !alt && !shift && code == KeyCode::F5 {
+        return Some(BrowserShortcut::Reload);
+    }
+
+    if alt && !ctrl && !shift {
+        return match code {
+            KeyCode::KeyD => Some(BrowserShortcut::FocusOmnibox),
+            KeyCode::ArrowLeft => Some(BrowserShortcut::GoBack),
+            KeyCode::ArrowRight => Some(BrowserShortcut::GoForward),
+            _ => None,
+        };
+    }
+
+    None
+}

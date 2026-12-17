@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brave Rust</title>
+  <link rel="stylesheet" href="chrome.css" />
+</head>
+<body>
+  <!-- Shared Exact Brave Lion SVG Defs (never display:none so gradients always resolve) -->
+  <svg class="svg-defs" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="bl-mane-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+        <stop offset="0%" stop-color="#FF5500" />
+        <stop offset="40%" stop-color="#FF5201" />
+        <stop offset="50%" stop-color="#FE3902" />
+        <stop offset="62%" stop-color="#FF2001" />
+        <stop offset="100%" stop-color="#FF1E00" />
+      </linearGradient>
+      <linearGradient id="bl-crown-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+        <stop offset="0%" stop-color="#FC4325" />
+        <stop offset="50%" stop-color="#FF3416" />
+        <stop offset="100%" stop-color="#FF2203" />
+      </linearGradient>
+      <symbol id="brave-lion-symbol" viewBox="0 0 256 300">
+        <!-- Outer Orange-Red Lion Mane Silhouette -->
+        <path
+          fill="url(#bl-mane-grad)"
+          d="M128.0 3.0 L83.4 3.0 L58.6 31.8 C47.0 29.5 33.5 30.0 24.5 36.2 L4.8 57.3 L11.4 74.1 L3.0 98.4 L34.4 219.5 C38.0 233.5 45.8 244.8 58.2 253.2 L116.5 292.3 C121.8 295.8 125.0 297.0 128.0 297.0 C131.0 297.0 134.2 295.8 139.5 292.3 L197.8 253.2 C210.2 244.8 218.0 233.5 221.6 219.5 L253.0 98.4 L244.6 74.1 L251.2 57.3 L231.5 36.2 C222.5 30.0 209.0 29.5 197.4 31.8 L172.6 3.0 L128.0 3.0 Z"
+        />
+        <!-- Subtle Upper Crown & Ear Shading -->
+        <path
+          fill="url(#bl-crown-grad)"
+          d="M83.4 3.0 L172.6 3.0 L197.4 31.8 C209.0 29.5 222.5 30.0 231.5 36.2 C218.0 34.5 204.0 39.5 192.2 51.8 C183.5 52.0 169.5 56.3 159.8 56.3 C149.5 56.3 137.8 48.0 128.0 48.0 C118.2 48.0 106.5 56.3 96.2 56.3 C86.5 56.3 72.5 52.0 63.8 51.8 C52.0 39.5 38.0 34.5 24.5 36.2 C33.5 30.0 47.0 29.5 58.6 31.8 Z"
+        />
+        <!-- Crisp White Upper Lion Face (with Negative-Space Orange Eye-Hooks & Nose) -->
+        <path
+          fill="#FFFFFF"
+          d="M128.0 48.0 C118.2 48.0 106.5 56.3 96.2 56.3 C86.5 56.3 72.5 52.0 63.8 51.8 C61.8 52.2 58.2 59.0 53.5 65.0 C41.0 81.2 31.6 94.0 31.6 100.2 C31.6 106.8 36.8 111.5 45.8 120.5 L67.5 143.6 C71.0 147.6 70.6 152.0 68.0 157.8 C64.8 164.8 63.8 173.0 67.6 179.8 C71.5 186.8 79.0 191.6 83.0 191.6 C92.8 190.4 114.2 176.5 123.6 164.2 C125.0 162.0 124.5 159.4 120.4 156.4 C113.2 151.2 95.8 141.0 92.6 137.8 C90.6 135.6 91.2 132.2 94.4 126.8 C99.6 118.2 104.8 109.2 104.6 104.3 C104.5 99.5 97.5 96.4 88.0 93.0 L60.2 82.0 C58.8 81.4 59.0 80.5 61.2 80.2 C72.5 78.6 84.5 78.4 93.0 79.8 C102.0 81.2 110.5 84.0 113.4 85.8 C115.8 87.4 116.2 90.0 115.2 95.6 L108.4 132.2 C107.7 136.0 108.8 137.8 112.5 138.8 C118.0 140.2 124.5 141.4 128.0 141.4 C131.5 141.4 138.0 140.2 143.5 138.8 C147.2 137.8 148.3 136.0 147.6 132.2 L140.8 95.6 C139.8 90.0 140.2 87.4 142.6 85.8 C145.5 84.0 154.0 81.2 163.0 79.8 C171.5 78.4 183.5 78.6 194.8 80.2 C197.0 80.5 197.2 81.4 195.8 82.0 L168.0 93.0 C158.5 96.4 151.5 99.5 151.4 104.3 C151.2 109.2 156.4 118.2 161.6 126.8 C164.8 132.2 165.4 135.6 163.4 137.8 C160.2 141.0 142.8 151.2 135.6 156.4 C131.5 159.4 131.0 162.0 132.4 164.2 C141.8 176.5 163.2 190.4 173.0 191.6 C177.0 191.6 184.5 186.8 188.4 179.8 C192.2 173.0 191.2 164.8 188.0 157.8 C185.4 152.0 185.0 147.6 188.5 143.6 L210.2 120.5 C219.2 111.5 224.4 106.8 224.4 100.2 C224.4 94.0 215.0 81.2 202.5 65.0 C197.8 59.0 194.2 52.2 192.2 51.8 C183.5 52.0 169.5 56.3 159.8 56.3 C149.5 56.3 137.8 48.0 128.0 48.0 Z"
+        />
+        <!-- Crisp White Rounded-Diamond Chin -->
+        <path
+          fill="#FFFFFF"
+          d="M128.0 186.3 C124.2 186.5 102.0 196.2 90.2 203.2 C88.2 204.4 88.2 206.8 90.4 208.5 L122.2 233.6 C125.0 235.9 126.6 236.8 128.0 236.8 C129.4 236.8 131.0 235.9 133.8 233.6 L165.6 208.5 C167.8 206.8 167.8 204.4 165.8 203.2 C154.0 196.2 131.8 186.5 128.0 186.3 Z"
+        />
+      </symbol>
+    </defs>
+  </svg>
+  <div id="chrome-root" class="chrome-root">
+    <!-- Top Chrome Header (Fixed 76px: 36px tab strip + 40px toolbar) -->
+    <header id="chrome-header" class="chrome-header">
+      <!-- Frameless Titlebar + Tab Strip (36px) -->
+      <div id="titlebar" class="titlebar" data-drag-region>
+        <div id="private-pill" class="private-pill" title="Private Window — History and cookies are not saved" hidden>
+          <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 11h18" />
+            <path d="M5.2 11l1.4-5.2A1.5 1.5 0 0 1 8.05 4.7l2.2.52a7 7 0 0 0 3.5 0l2.2-.52a1.5 1.5 0 0 1 1.45 1.1L18.8 11" />
+            <circle cx="8" cy="16.2" r="2.6" />
+            <circle cx="16" cy="16.2" r="2.6" />
+            <path d="M10.6 16.2h2.8" />
+          </svg>
+          <span>Private</span>
+        </div>
+
+        <div id="tab-strip" class="tab-strip" role="tablist" aria-label="Browser tabs"></div>
+
+        <button id="btn-new-tab" class="icon-btn new-tab-btn" type="button" title="New Tab (Ctrl+T)" aria-label="New Tab">
+          <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div class="titlebar-drag-spacer" data-drag-region></div>
+
+        <div class="window-controls" aria-label="Window controls">
+          <button id="btn-win-min" class="win-btn" type="button" title="Minimize" aria-label="Minimize">
+            <svg class="icon icon-12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.15">
+              <line x1="2" y1="6" x2="10" y2="6" />
+            </svg>
+          </button>
+          <button id="btn-win-max" class="win-btn" type="button" title="Maximize" aria-label="Maximize">
+            <svg id="icon-win-max" class="icon icon-12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.15">
+              <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="0.8" />
+            </svg>
+          </button>
+          <button id="btn-win-close" class="win-btn win-btn-close" type="button" title="Close" aria-label="Close">
+            <svg class="icon icon-12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+              <line x1="2.4" y1="2.4" x2="9.6" y2="9.6" />
+              <line x1="9.6" y1="2.4" x2="2.4" y2="9.6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation & Omnibox Toolbar (40px) -->
+      <div id="toolbar" class="toolbar">
+        <div class="nav-group">
+          <button id="btn-back" class="icon-btn" type="button" title="Back (Alt+Left)" aria-label="Back" disabled>
+            <svg class="icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="11 6 5 12 11 18" />
+            </svg>
+          </button>
+          <button id="btn-forward" class="icon-btn" type="button" title="Forward (Alt+Right)" aria-label="Forward" disabled>
+            <svg class="icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="13 6 19 12 13 18" />
+            </svg>
+          </button>
+          <button id="btn-reload" class="icon-btn" type="button" title="Reload (F5)" aria-label="Reload">
+            <svg id="icon-reload" class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20.5 12a8.5 8.5 0 1 1-2.49-6.01" />
+              <polyline points="20.5 3.5 20.5 8.5 15.5 8.5" />
+            </svg>
+            <svg id="icon-stop" class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" hidden>
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="omnibox-wrap" class="omnibox-wrap">
+          <span id="omnibox-security" class="omnibox-security" title="Connection info" aria-hidden="true">
+            <svg id="icon-sec-https" class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <svg id="icon-sec-http" class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden>
+              <circle cx="12" cy="12" r="9" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <circle cx="12" cy="16" r="0.8" fill="currentColor" />
+            </svg>
+            <svg id="icon-sec-internal" class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden>
+              <path d="M12 2.5L4.5 5.5v6c0 5.1 3.4 9.3 7.5 10.5 4.1-1.2 7.5-5.4 7.5-10.5v-6L12 2.5z" />
+            </svg>
+            <svg id="icon-sec-search" class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden>
+              <circle cx="11" cy="11" r="7" />
+              <line x1="20" y1="20" x2="16.2" y2="16.2" />
+            </svg>
+          </span>
+
+          <div class="omnibox-field">
+            <div id="omnibox-display" class="omnibox-display" aria-hidden="true" hidden></div>
+            <input
+              id="omnibox"
+              class="omnibox-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="Search Brave or enter a URL"
+              aria-label="Address and search bar"
+              aria-autocomplete="list"
+              aria-controls="autocomplete-list"
+              aria-expanded="false"
+            />
+          </div>
+
+          <button id="btn-bookmark-star" class="omnibox-bookmark" type="button" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false">
+            <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-4.6L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="action-group">
+          <button id="btn-shields" class="shields-btn" type="button" title="Brave Shields" aria-label="Brave Shields">
+            <svg class="icon shields-lion" viewBox="0 0 256 300" aria-hidden="true">
+              <use href="#brave-lion-symbol" />
+            </svg>
+            <span id="shields-badge" class="shields-badge" hidden>0</span>
+          </button>
+
+          <!-- Live Eco / RAM Pill (Click to Free RAM Now) -->
+          <button
+            id="btn-eco-ram"
+            class="eco-ram-pill"
+            type="button"
+            title="Memory Saver — Click to Free RAM Now"
+            aria-label="Memory usage and Free RAM Now"
+          >
+            <svg class="icon icon-13 eco-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z" />
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+            </svg>
+            <span id="eco-ram-text" class="eco-ram-text">Eco</span>
+          </button>
+
+          <button id="btn-private-win" class="icon-btn" type="button" title="New Private Window (Ctrl+Shift+N)" aria-label="New Private Window">
+            <svg class="icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 11h18" />
+              <path d="M5 11l1.5-5.5A1.5 1.5 0 0 1 7.95 4.4l2.3.55a7 7 0 0 0 3.5 0l2.3-.55a1.5 1.5 0 0 1 1.45 1.1L19 11" />
+              <circle cx="8" cy="16.5" r="2.6" />
+              <circle cx="16" cy="16.5" r="2.6" />
+              <path d="M10.6 16.5h2.8" />
+            </svg>
+          </button>
+
+          <span class="toolbar-sep" aria-hidden="true"></span>
+
+          <button id="btn-panel-bookmarks" class="icon-btn panel-toggle" data-panel="bookmarks" type="button" title="Bookmarks" aria-label="Bookmarks" aria-pressed="false">
+            <svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button id="btn-panel-history" class="icon-btn panel-toggle" data-panel="history" type="button" title="History" aria-label="History" aria-pressed="false">
+            <svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <polyline points="3 3 3 8 8 8" />
+              <polyline points="12 7 12 12 15.5 14" />
+            </svg>
+          </button>
+          <button id="btn-panel-settings" class="icon-btn panel-toggle" data-panel="settings" type="button" title="Settings" aria-label="Settings" aria-pressed="false">
+            <svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Autocomplete Dropdown Strip (below 76px header; shifts Content WebView cleanly) -->
+    <div id="autocomplete-strip" class="autocomplete-strip" hidden>
+      <ul id="autocomplete-list" class="autocomplete-list" role="listbox" aria-label="Omnibox suggestions"></ul>
+    </div>
+
+    <!-- Zero-WebView Integrated Authentic Brave New Tab Page (shown when active tab is brave://newtab) -->
+    <main id="ntp-view" class="ntp-view" aria-label="New Tab Page" hidden>
+      <div class="ntp-shell">
+        <div class="ntp-topbar">
+          <div class="ntp-stats-strip" aria-label="Brave Shields statistics">
+            <div class="ntp-stat-item">
+              <div id="ntp-blocked" class="ntp-stat-value ntp-stat-orange">0</div>
+              <div class="ntp-stat-label">Trackers &amp; ads blocked</div>
+            </div>
+            <div class="ntp-stat-item">
+              <div id="ntp-bandwidth" class="ntp-stat-value ntp-stat-violet">0 KB</div>
+              <div class="ntp-stat-label">Bandwidth saved</div>
+            </div>
+            <div class="ntp-stat-item">
+              <div id="ntp-time-saved" class="ntp-stat-value ntp-stat-white">0 sec</div>
+              <div class="ntp-stat-label">Time saved</div>
+            </div>
+          </div>
+
+          <div class="ntp-clock-wrap">
+            <div id="ntp-clock" class="ntp-clock">00:00</div>
+            <div id="ntp-date" class="ntp-date"></div>
+          </div>
+        </div>
+
+        <div class="ntp-center">
+          <div id="ntp-private-banner" class="ntp-private-card" hidden>
+            <div class="ntp-private-emblem" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 11h18" />
+                <path d="M5 11l1.5-5.5A1.5 1.5 0 0 1 7.95 4.4l2.3.55a7 7 0 0 0 3.5 0l2.3-.55a1.5 1.5 0 0 1 1.45 1.1L19 11" />
+                <circle cx="8" cy="16.5" r="2.7" />
+                <circle cx="16" cy="16.5" r="2.7" />
+                <path d="M10.7 16.5h2.6" />
+              </svg>
+            </div>
+            <div class="ntp-private-copy">
+              <h1>This is a Private Window</h1>
+              <p>Brave doesn&rsquo;t save your browsing history, cookies, or site data when you close all Private Windows. Brave Shields stay UP to block trackers and ads.</p>
+            </div>
+          </div>
+
+          <div id="ntp-brand" class="ntp-brand">
+            <svg class="ntp-brand-lion" viewBox="0 0 256 300" aria-hidden="true">
+              <use href="#brave-lion-symbol" />
+            </svg>
+            <span class="ntp-brand-name">Brave</span>
+          </div>
+
+          <form id="ntp-search-form" class="ntp-search-form" role="search">
+            <span class="ntp-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+              </svg>
+            </span>
+            <input
+              id="ntp-search-input"
+              class="ntp-search-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search the web privately or enter a URL"
+              aria-label="Search or enter URL"
+            />
+            <button class="ntp-search-submit" type="submit" aria-label="Search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="13 6 19 12 13 18" />
+              </svg>
+            </button>
+          </form>
+
+          <section class="ntp-shortcuts-section" aria-label="Top sites">
+            <div id="ntp-shortcuts-grid" class="ntp-shortcuts-grid"></div>
+          </section>
+        </div>
+
+        <footer class="ntp-footer">
+          <span id="ntp-footer-note">Brave Shields UP &middot; Zero-WebView New Tab &middot; Fast, private, lightweight</span>
+        </footer>
+      </div>
+    </main>
+
+    <!-- Add Top Site Shortcut Modal (for Zero-WebView NTP) -->
+    <div id="ntp-shortcut-modal" class="ntp-modal-backdrop" hidden>
+      <form id="ntp-shortcut-form" class="ntp-modal-card" role="dialog" aria-modal="true" aria-labelledby="ntp-modal-title">
+        <h2 id="ntp-modal-title" class="ntp-modal-title">Add Top Site</h2>
+        <label class="ntp-modal-field">
+          <span>Name</span>
+          <input id="ntp-sc-name" type="text" required maxlength="32" placeholder="e.g. Rust Docs" />
+        </label>
+        <label class="ntp-modal-field">
+          <span>URL</span>
+          <input id="ntp-sc-url" type="text" required placeholder="https://doc.rust-lang.org" />
+        </label>
+        <div class="ntp-modal-actions">
+          <button id="ntp-sc-cancel" class="ntp-btn-ghost" type="button">Cancel</button>
+          <button class="ntp-btn-solid" type="submit">Add</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Docked Right Side Panel (Fixed 320px width, below 76px header) -->
+    <aside id="side-panel" class="side-panel" aria-label="Side panel" hidden>
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <span id="panel-icon" class="panel-header-icon" aria-hidden="true"></span>
+          <h2 id="panel-title" class="panel-title">Brave Shields</h2>
+        </div>
+        <button id="btn-panel-close" class="icon-btn" type="button" title="Close panel" aria-label="Close side panel">
+          <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="panel-body">
+        <!-- 1. Authentic Brave Shields Panel -->
+        <section id="view-shields" class="panel-view" hidden>
+          <div id="shields-hero-card" class="card shields-hero-card">
+            <div class="shields-brand-row">
+              <div class="shields-brand-left">
+                <svg class="shields-hero-lion" viewBox="0 0 256 300" aria-hidden="true">
+                  <use href="#brave-lion-symbol" />
+                </svg>
+                <div class="shields-site-meta">
+                  <div id="shields-domain" class="shields-domain">Internal Page</div>
+                  <div id="shields-status-text" class="shields-status-text status-up">
+                    Shields are UP for this site
+                  </div>
+                </div>
+              </div>
+              <button
+                id="btn-shields-toggle"
+                class="toggle-switch toggle-brave"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Toggle Brave Shields for this site"
+              >
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card shields-tab-counter">
+            <div class="counter-headline">
+              <span id="shields-tab-count" class="big-stat-value">0</span>
+              <div class="counter-copy">
+                <div class="big-stat-title">Trackers &amp; ads blocked</div>
+                <div class="big-stat-label">Blocked on this page</div>
+              </div>
+            </div>
+            <div class="counter-breakdown">
+              <div class="breakdown-chip">
+                <span id="stat-ads-blocked" class="breakdown-num">0</span>
+                <span class="breakdown-label">Ads</span>
+              </div>
+              <div class="breakdown-chip">
+                <span id="stat-trackers-blocked" class="breakdown-num">0</span>
+                <span class="breakdown-label">Trackers</span>
+              </div>
+              <div class="breakdown-chip">
+                <span id="stat-https-upgrades" class="breakdown-num">0</span>
+                <span class="breakdown-label">HTTPS</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-heading">Advanced Controls</div>
+          <div class="card shields-feature-list">
+            <div class="feature-row">
+              <div class="feature-info">
+                <div class="feature-title">Trackers &amp; Ads Blocking</div>
+                <div class="feature-desc">adblock-rust · EasyList + EasyPrivacy</div>
+              </div>
+              <span id="shields-filter-pill" class="status-pill pill-active">Aggressive</span>
+            </div>
+            <div class="feature-row">
+              <div class="feature-info">
+                <div class="feature-title">Upgrade Connections to HTTPS</div>
+                <div class="feature-desc">Auto-upgrade insecure HTTP requests</div>
+              </div>
+              <span id="shields-https-pill" class="status-pill pill-active">Active</span>
+            </div>
+          </div>
+
+          <div class="section-heading">Global Lifetime Stats</div>
+          <div class="card lifetime-footer">
+            <div class="lifetime-row">
+              <span class="lifetime-label">Total Trackers &amp; Ads Blocked</span>
+              <strong id="stat-total-blocked" class="lifetime-val lifetime-accent">0</strong>
+            </div>
+            <div class="lifetime-row">
+              <span class="lifetime-label">Est. Bandwidth Saved</span>
+              <strong id="stat-bandwidth-saved" class="lifetime-val">0 KB</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Bookmarks View -->
+        <section id="view-bookmarks" class="panel-view" hidden>
+          <div class="card quick-add-card">
+            <div class="label-xs">Bookmark Current Page</div>
+            <div class="quick-add-row">
+              <input id="bookmark-add-title" class="text-input" type="text" placeholder="Bookmark title" />
+              <button id="btn-bookmark-add" class="btn-primary" type="button">Add</button>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <input id="bookmark-filter" class="text-input" type="search" placeholder="Filter bookmarks..." aria-label="Filter bookmarks" />
+          </div>
+
+          <ul id="bookmarks-list" class="item-list" aria-label="Bookmarks list"></ul>
+          <div id="bookmarks-empty" class="empty-state" hidden>No bookmarks yet. Click the ribbon icon in the address bar to save pages.</div>
+        </section>
+
+        <!-- 3. History View -->
+        <section id="view-history" class="panel-view" hidden>
+          <div id="history-private-banner" class="info-banner" hidden>
+            Private Window active — browsing history is not recorded.
+          </div>
+
+          <div class="filter-bar history-toolbar">
+            <input id="history-filter" class="text-input" type="search" placeholder="Search history..." aria-label="Search history" />
+            <button id="btn-history-clear" class="btn-danger-ghost" type="button">Clear</button>
+          </div>
+
+          <ul id="history-list" class="item-list" aria-label="Browsing history"></ul>
+          <div id="history-empty" class="empty-state" hidden>No browsing history found.</div>
+        </section>
+
+        <!-- 4. Settings View -->
+        <section id="view-settings" class="panel-view" hidden>
+          <div class="card settings-group">
+            <label for="setting-search-engine" class="setting-label">Default Search Engine</label>
+            <select id="setting-search-engine" class="select-input">
+              <option value="brave">Brave Search</option>
+              <option value="duck_duck_go">DuckDuckGo</option>
+              <option value="google">Google</option>
+              <option value="custom">Custom URL</option>
+            </select>
+            <div id="custom-search-wrap" class="custom-search-wrap" hidden>
+              <input
+                id="setting-custom-search"
+                class="text-input"
+                type="text"
+                placeholder="https://example.com/search?q={query}"
+                aria-label="Custom search URL template"
+              />
+              <button id="btn-save-custom-search" class="btn-primary btn-sm" type="button">Save</button>
+            </div>
+          </div>
+
+          <div class="card settings-group">
+            <div class="setting-row-between">
+              <div>
+                <div class="setting-label">Shields Default ON</div>
+                <div class="feature-desc">Block ads &amp; trackers on all sites</div>
+              </div>
+              <button id="setting-shields-default" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Default Brave Shields"></button>
+            </div>
+            <div class="setting-row-between">
+              <div>
+                <div class="setting-label">Auto-Upgrade HTTPS</div>
+                <div class="feature-desc">Upgrade insecure HTTP links</div>
+              </div>
+              <button id="setting-https-upgrade" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Auto-Upgrade HTTPS"></button>
+            </div>
+          </div>
+
+          <div class="card settings-group">
+            <div class="setting-row-between">
+              <span class="setting-label">Memory Saver</span>
+              <button id="setting-memory-saver" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Toggle Memory Saver"></button>
+            </div>
+            <p id="setting-memory-desc" class="setting-desc">
+              Background tabs suspend after 1 min idle and unload after 5 min (or &gt;4 live tabs). Active and audio tabs stay awake.
+            </p>
+            <div class="ram-metrics-grid">
+              <div class="ram-metric-box">
+                <span id="mem-working-set" class="ram-metric-val">-- MB</span>
+                <span class="ram-metric-label">Total RAM</span>
+              </div>
+              <div class="ram-metric-box">
+                <span id="mem-private-mb" class="ram-metric-val">-- MB</span>
+                <span class="ram-metric-label">Private RAM</span>
+              </div>
+              <div class="ram-metric-box">
+                <span id="mem-proc-count" class="ram-metric-val">--</span>
+                <span class="ram-metric-label">Processes</span>
+              </div>
+            </div>
+            <div class="memory-pill-row">
+              <span class="mem-pill"><strong id="mem-active-count">1</strong> Active</span>
+              <span class="mem-pill mem-pill-sleep"><strong id="mem-suspended-count">0</strong> Suspended</span>
+              <span class="mem-pill mem-pill-unload"><strong id="mem-unloaded-count">0</strong> Unloaded</span>
+            </div>
+            <button id="btn-free-ram" class="btn-eco-action" type="button">
+              <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z" />
+                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+              </svg>
+              <span id="btn-free-ram-label">Free RAM Now</span>
+            </button>
+          </div>
+
+          <div class="card settings-group">
+            <div class="setting-row-between">
+              <span class="setting-label">Profile &amp; Storage</span>
+              <span id="setting-mode-badge" class="status-pill">Standard</span>
+            </div>
+            <div class="path-label">Data Directory</div>
+            <code id="setting-data-dir" class="path-box">%LOCALAPPDATA%\brave-rust</code>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <script src="chrome.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local browser runtime data & SQLite artifacts
+/data/
+*.db
+*.db-wal
+*.db-shm
+adblock.dat
+
+# Logs & OS / editor junk
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
