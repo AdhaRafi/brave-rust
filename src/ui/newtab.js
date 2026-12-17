@@ -1,18 +1,26 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'brave_rust_ntp_shortcuts_v1';
+  const STORAGE_KEY = 'brave_rust_ntp_shortcuts_v2';
 
   const DEFAULT_SHORTCUTS = [
-    { name: 'Brave Search', url: 'https://search.brave.com', color: '#fb542b' },
-    { name: 'GitHub', url: 'https://github.com', color: '#2b313e' },
-    { name: 'Wikipedia', url: 'https://www.wikipedia.org', color: '#4b5563' },
-    { name: 'YouTube', url: 'https://www.youtube.com', color: '#dc2626' },
-    { name: 'Rust Docs', url: 'https://doc.rust-lang.org', color: '#b45309' },
-    { name: 'MDN Web Docs', url: 'https://developer.mozilla.org', color: '#2563eb' },
+    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
+    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
+    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
+    { name: 'YouTube', url: 'https://www.youtube.com', icon: 'youtube' },
+    { name: 'Rust Docs', url: 'https://doc.rust-lang.org', icon: 'rust' },
+    { name: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'mdn' },
   ];
 
-  const PALETTE = ['#fb542b', '#7c3aed', '#2563eb', '#059669', '#d97706', '#db2777', '#0891b2'];
+  const BRAND_ICONS = {
+    brave: '<svg class="tile-icon tile-icon-lion" viewBox="0 0 256 300" aria-hidden="true"><use href="#ntp-lion-symbol"/></svg>',
+    github: '<svg class="tile-icon" viewBox="0 0 24 24" fill="#f0f6fc" aria-hidden="true"><path d="M12 1.8A10.2 10.2 0 0 0 8.77 21.7c.51.09.7-.22.7-.49v-1.73c-2.84.62-3.44-1.37-3.44-1.37-.46-1.18-1.13-1.49-1.13-1.49-.93-.63.07-.62.07-.62 1.03.07 1.57 1.05 1.57 1.05.91 1.56 2.39 1.11 2.97.85.09-.66.36-1.11.65-1.37-2.27-.26-4.65-1.13-4.65-5.04 0-1.11.4-2.02 1.05-2.73-.11-.26-.46-1.3.1-2.7 0 0 .86-.27 2.81 1.05a9.7 9.7 0 0 1 5.12 0c1.95-1.32 2.81-1.05 2.81-1.05.56 1.4.21 2.44.1 2.7.65.71 1.05 1.62 1.05 2.73 0 3.92-2.39 4.78-4.66 5.03.37.32.7.94.7 1.9v2.82c0 .27.19.59.71.49A10.2 10.2 0 0 0 12 1.8z"/></svg>',
+    wikipedia: '<span class="tile-wiki" aria-hidden="true">W</span>',
+    youtube: '<svg class="tile-icon" viewBox="0 0 28 20" aria-hidden="true"><rect width="28" height="20" rx="5.5" fill="#FF0000"/><polygon points="11.2,5.6 19.2,10 11.2,14.4" fill="#FFFFFF"/></svg>',
+    rust: '<svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.8" fill="#f97316" stroke="none"/><path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M19.2 4.8l-1.7 1.7M6.5 17.5l-1.7 1.7"/></svg>',
+    mdn: '<svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v15.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 21V5.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v15.5a1.5 1.5 0 0 1 1.5-1.5h7a2.5 2.5 0 0 1 2.5 2V5.5z"/></svg>',
+    default: '<svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="#a1a4b3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  };
 
   const init = window.__NEWTAB_INIT__ || {};
   const state = {
@@ -33,13 +41,11 @@
     bandwidth: $('ntp-bandwidth'),
     timeSaved: $('ntp-time-saved'),
     clock: $('ntp-clock'),
-    date: $('ntp-date'),
     privateBanner: $('ntp-private-banner'),
-    brand: $('ntp-brand'),
     searchForm: $('ntp-search-form'),
     searchInput: $('ntp-search-input'),
     shortcutsGrid: $('shortcuts-grid'),
-    footerNote: $('ntp-footer-note'),
+    btnCustomize: $('btn-ntp-customize'),
     modal: $('shortcut-modal'),
     shortcutForm: $('shortcut-form'),
     scName: $('sc-name'),
@@ -49,9 +55,27 @@
 
   function setTextIfChanged(el, value) {
     const str = String(value);
-    if (el.textContent !== str) {
+    if (el && el.textContent !== str) {
       el.textContent = str;
     }
+  }
+
+  function createSvg(svgHtml) {
+    const template = document.createElement('template');
+    template.innerHTML = svgHtml.trim();
+    return template.content.firstChild;
+  }
+
+  function detectShortcutIcon(sc) {
+    if (sc.icon && BRAND_ICONS[sc.icon]) return sc.icon;
+    const u = (sc.url || '').toLowerCase();
+    if (u.includes('brave.com')) return 'brave';
+    if (u.includes('github.com')) return 'github';
+    if (u.includes('wikipedia.org')) return 'wikipedia';
+    if (u.includes('youtube.com') || u.includes('youtu.be')) return 'youtube';
+    if (u.includes('rust-lang.org') || u.includes('docs.rs')) return 'rust';
+    if (u.includes('mozilla.org')) return 'mdn';
+    return 'default';
   }
 
   function sendIpc(cmd) {
@@ -85,7 +109,6 @@
   }
 
   function formatBandwidth(totalBlocked) {
-    // Matches ShieldStats::estimated_bandwidth_saved_bytes (~40 KB per blocked item)
     const bytes = (Number(totalBlocked) || 0) * 40 * 1024;
     if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
     if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -94,7 +117,6 @@
   }
 
   function formatTimeSaved(totalBlocked) {
-    // Matches ShieldStats::estimated_time_saved_ms (~50 ms per blocked item)
     const ms = (Number(totalBlocked) || 0) * 50;
     const secs = Math.floor(ms / 1000);
     if (secs >= 3600) {
@@ -113,13 +135,6 @@
   function renderTheme() {
     document.body.classList.toggle('private-mode', state.isPrivate);
     els.privateBanner.hidden = !state.isPrivate;
-    els.brand.hidden = state.isPrivate;
-    setTextIfChanged(
-      els.footerNote,
-      state.isPrivate
-        ? 'Private Mode · Brave Shields UP · Zero history saved'
-        : 'Brave Shields UP · Fast, private, lightweight'
-    );
   }
 
   function renderStats() {
@@ -134,14 +149,6 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     setTextIfChanged(els.clock, `${hh}:${mm}`);
-    setTextIfChanged(
-      els.date,
-      now.toLocaleDateString(undefined, {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-      })
-    );
   }
 
   function loadShortcuts() {
@@ -159,7 +166,7 @@
         }
       }
     } catch (_) {
-      // Ignore storage restrictions on custom schemes
+      // Ignore storage restrictions
     }
     state.shortcuts = DEFAULT_SHORTCUTS.slice();
   }
@@ -173,14 +180,6 @@
     }
   }
 
-  function pickColor(str) {
-    let hash = 0;
-    for (let i = 0; i < str.length; i += 1) {
-      hash = (hash * 31 + str.charCodeAt(i)) | 0;
-    }
-    return PALETTE[Math.abs(hash) % PALETTE.length];
-  }
-
   function renderShortcuts() {
     const frag = document.createDocumentFragment();
 
@@ -190,16 +189,16 @@
       tile.href = sc.url;
       tile.title = sc.url;
 
-      const avatar = document.createElement('div');
-      avatar.className = 'shortcut-avatar';
-      avatar.style.background = sc.color || pickColor(sc.name || sc.url);
-      avatar.textContent = (sc.name || '?').trim().slice(0, 2).toUpperCase();
+      const box = document.createElement('div');
+      box.className = 'shortcut-box';
+      const iconKey = detectShortcutIcon(sc);
+      box.appendChild(createSvg(BRAND_ICONS[iconKey] || BRAND_ICONS.default));
 
       const label = document.createElement('span');
       label.className = 'shortcut-name';
       label.textContent = sc.name;
 
-      tile.append(avatar, label);
+      tile.append(box, label);
 
       if (!state.isPrivate) {
         const rm = document.createElement('button');
@@ -232,15 +231,15 @@
       addTile.className = 'shortcut-tile shortcut-add';
       addTile.setAttribute('aria-label', 'Add top site');
 
-      const avatar = document.createElement('div');
-      avatar.className = 'shortcut-avatar';
-      avatar.textContent = '+';
+      const box = document.createElement('div');
+      box.className = 'shortcut-box';
+      box.textContent = '+';
 
       const label = document.createElement('span');
       label.className = 'shortcut-name';
       label.textContent = 'Add site';
 
-      addTile.append(avatar, label);
+      addTile.append(box, label);
       addTile.addEventListener('click', openModal);
       frag.appendChild(addTile);
     }
@@ -258,8 +257,6 @@
   function closeModal() {
     els.modal.hidden = true;
   }
-
-  /* ==================== RUST -> NTP EVENTS ==================== */
 
   window.__BRAVE_EVENT__ = function handleEvent(raw) {
     const ev = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -282,12 +279,16 @@
     }
   };
 
-  /* ==================== EVENTS ==================== */
-
   els.searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     navigateTo(els.searchInput.value);
   });
+
+  if (els.btnCustomize) {
+    els.btnCustomize.addEventListener('click', () => {
+      sendIpc({ cmd: 'toggle_side_panel', panel: 'settings' });
+    });
+  }
 
   els.scCancel.addEventListener('click', closeModal);
   els.modal.addEventListener('click', (e) => {
@@ -302,7 +303,7 @@
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) {
       url = `https://${url}`;
     }
-    state.shortcuts.push({ name, url, color: pickColor(name) });
+    state.shortcuts.push({ name, url });
     saveShortcuts();
     renderShortcuts();
     closeModal();

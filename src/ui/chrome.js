@@ -2,18 +2,16 @@
   'use strict';
 
   const NEWTAB_URL = 'brave://newtab';
-  const NTP_STORAGE_KEY = 'brave_rust_ntp_shortcuts_v1';
+  const NTP_STORAGE_KEY = 'brave_rust_ntp_shortcuts_v2';
 
   const DEFAULT_SHORTCUTS = [
-    { name: 'Brave Search', url: 'https://search.brave.com', color: '#fb542b' },
-    { name: 'GitHub', url: 'https://github.com', color: '#2b313e' },
-    { name: 'Wikipedia', url: 'https://www.wikipedia.org', color: '#4b5563' },
-    { name: 'YouTube', url: 'https://www.youtube.com', color: '#dc2626' },
-    { name: 'Rust Docs', url: 'https://doc.rust-lang.org', color: '#b45309' },
-    { name: 'MDN Web Docs', url: 'https://developer.mozilla.org', color: '#2563eb' },
+    { name: 'Brave Search', url: 'https://search.brave.com', icon: 'brave' },
+    { name: 'GitHub', url: 'https://github.com', icon: 'github' },
+    { name: 'Wikipedia', url: 'https://www.wikipedia.org', icon: 'wikipedia' },
+    { name: 'YouTube', url: 'https://www.youtube.com', icon: 'youtube' },
+    { name: 'Rust Docs', url: 'https://doc.rust-lang.org', icon: 'rust' },
+    { name: 'MDN Docs', url: 'https://developer.mozilla.org', icon: 'mdn' },
   ];
-
-  const PALETTE = ['#fb542b', '#7c3aed', '#2563eb', '#059669', '#d97706', '#db2777', '#0891b2'];
 
   const state = {
     windowId: null,
@@ -85,7 +83,6 @@
     omniboxSecurity: $('omnibox-security'),
     iconSecHttps: $('icon-sec-https'),
     iconSecHttp: $('icon-sec-http'),
-    iconSecInternal: $('icon-sec-internal'),
     iconSecSearch: $('icon-sec-search'),
     omniboxDisplay: $('omnibox-display'),
     omnibox: $('omnibox'),
@@ -93,7 +90,6 @@
     btnShields: $('btn-shields'),
     shieldsBadge: $('shields-badge'),
     btnEcoRam: $('btn-eco-ram'),
-    ecoRamText: $('eco-ram-text'),
     btnPrivateWin: $('btn-private-win'),
     panelToggles: Array.from(document.querySelectorAll('.panel-toggle')),
     autocompleteStrip: $('autocomplete-strip'),
@@ -104,13 +100,11 @@
     ntpBandwidth: $('ntp-bandwidth'),
     ntpTimeSaved: $('ntp-time-saved'),
     ntpClock: $('ntp-clock'),
-    ntpDate: $('ntp-date'),
     ntpPrivateBanner: $('ntp-private-banner'),
-    ntpBrand: $('ntp-brand'),
     ntpSearchForm: $('ntp-search-form'),
     ntpSearchInput: $('ntp-search-input'),
     ntpShortcutsGrid: $('ntp-shortcuts-grid'),
-    ntpFooterNote: $('ntp-footer-note'),
+    btnNtpCustomize: $('btn-ntp-customize'),
     ntpShortcutModal: $('ntp-shortcut-modal'),
     ntpShortcutForm: $('ntp-shortcut-form'),
     ntpScName: $('ntp-sc-name'),
@@ -171,6 +165,12 @@
     const str = String(value);
     if (el && el.textContent !== str) {
       el.textContent = str;
+    }
+  }
+
+  function setHidden(el, hide) {
+    if (el) {
+      el.toggleAttribute('hidden', Boolean(hide));
     }
   }
 
@@ -272,18 +272,33 @@
     clock: '<svg class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>',
     bookmarkPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
     historyPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15.5 14"/></svg>',
-    settingsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    settingsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
   };
 
-  /* ==================== INTEGRATED ZERO-WEBVIEW NTP ==================== */
+  // Real crisp brand SVG icons for NTP Top Sites (zero 2-letter colored boxes)
+  const BRAND_ICONS = {
+    brave: '<svg class="ntp-tile-icon ntp-tile-icon-lion" viewBox="0 0 256 300" aria-hidden="true"><use href="#brave-lion-symbol"/></svg>',
+    github: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="#f0f6fc" aria-hidden="true"><path d="M12 1.8A10.2 10.2 0 0 0 8.77 21.7c.51.09.7-.22.7-.49v-1.73c-2.84.62-3.44-1.37-3.44-1.37-.46-1.18-1.13-1.49-1.13-1.49-.93-.63.07-.62.07-.62 1.03.07 1.57 1.05 1.57 1.05.91 1.56 2.39 1.11 2.97.85.09-.66.36-1.11.65-1.37-2.27-.26-4.65-1.13-4.65-5.04 0-1.11.4-2.02 1.05-2.73-.11-.26-.46-1.3.1-2.7 0 0 .86-.27 2.81 1.05a9.7 9.7 0 0 1 5.12 0c1.95-1.32 2.81-1.05 2.81-1.05.56 1.4.21 2.44.1 2.7.65.71 1.05 1.62 1.05 2.73 0 3.92-2.39 4.78-4.66 5.03.37.32.7.94.7 1.9v2.82c0 .27.19.59.71.49A10.2 10.2 0 0 0 12 1.8z"/></svg>',
+    wikipedia: '<span class="ntp-tile-wiki" aria-hidden="true">W</span>',
+    youtube: '<svg class="ntp-tile-icon" viewBox="0 0 28 20" aria-hidden="true"><rect width="28" height="20" rx="5.5" fill="#FF0000"/><polygon points="11.2,5.6 19.2,10 11.2,14.4" fill="#FFFFFF"/></svg>',
+    rust: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.8" fill="#f97316" stroke="none"/><path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M19.2 4.8l-1.7 1.7M6.5 17.5l-1.7 1.7"/></svg>',
+    mdn: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v15.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 21V5.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v15.5a1.5 1.5 0 0 1 1.5-1.5h7a2.5 2.5 0 0 1 2.5 2V5.5z"/></svg>',
+    default: '<svg class="ntp-tile-icon" viewBox="0 0 24 24" fill="none" stroke="#a1a4b3" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  };
 
-  function pickColor(str) {
-    let hash = 0;
-    for (let i = 0; i < str.length; i += 1) {
-      hash = (hash * 31 + str.charCodeAt(i)) | 0;
-    }
-    return PALETTE[Math.abs(hash) % PALETTE.length];
+  function detectShortcutIcon(sc) {
+    if (sc.icon && BRAND_ICONS[sc.icon]) return sc.icon;
+    const u = (sc.url || '').toLowerCase();
+    if (u.includes('brave.com')) return 'brave';
+    if (u.includes('github.com')) return 'github';
+    if (u.includes('wikipedia.org')) return 'wikipedia';
+    if (u.includes('youtube.com') || u.includes('youtu.be')) return 'youtube';
+    if (u.includes('rust-lang.org') || u.includes('docs.rs')) return 'rust';
+    if (u.includes('mozilla.org')) return 'mdn';
+    return 'default';
   }
+
+  /* ==================== INTEGRATED ZERO-WEBVIEW NTP ==================== */
 
   function loadNtpShortcuts() {
     if (state.isPrivate) {
@@ -320,14 +335,6 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     setTextIfChanged(els.ntpClock, `${hh}:${mm}`);
-    setTextIfChanged(
-      els.ntpDate,
-      now.toLocaleDateString(undefined, {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-      })
-    );
   }
 
   function renderNtpStats() {
@@ -346,16 +353,16 @@
       tile.href = sc.url;
       tile.title = sc.url;
 
-      const avatar = document.createElement('div');
-      avatar.className = 'ntp-tile-avatar';
-      avatar.style.background = sc.color || pickColor(sc.name || sc.url);
-      avatar.textContent = (sc.name || '?').trim().slice(0, 2).toUpperCase();
+      const box = document.createElement('div');
+      box.className = 'ntp-tile-box';
+      const iconKey = detectShortcutIcon(sc);
+      box.appendChild(createSvg(BRAND_ICONS[iconKey] || BRAND_ICONS.default));
 
       const label = document.createElement('span');
       label.className = 'ntp-tile-name';
       label.textContent = sc.name;
 
-      tile.append(avatar, label);
+      tile.append(box, label);
 
       if (!state.isPrivate) {
         const rm = document.createElement('button');
@@ -388,15 +395,15 @@
       addTile.className = 'ntp-tile ntp-tile-add';
       addTile.setAttribute('aria-label', 'Add top site');
 
-      const avatar = document.createElement('div');
-      avatar.className = 'ntp-tile-avatar';
-      avatar.textContent = '+';
+      const box = document.createElement('div');
+      box.className = 'ntp-tile-box';
+      box.textContent = '+';
 
       const label = document.createElement('span');
       label.className = 'ntp-tile-name';
       label.textContent = 'Add site';
 
-      addTile.append(avatar, label);
+      addTile.append(box, label);
       addTile.addEventListener('click', openNtpModal);
       frag.appendChild(addTile);
     }
@@ -446,10 +453,6 @@
     const priv = formatMb(m.total_private_mb);
     const procs = Number(m.process_count) || 0;
 
-    if (!els.btnEcoRam.classList.contains('freed')) {
-      setTextIfChanged(els.ecoRamText, ws);
-    }
-
     els.btnEcoRam.title =
       `Memory Saver: ${ws} RAM (${priv} private · ${procs} processes · ` +
       `${m.active_tabs} active, ${m.suspended_tabs} suspended, ${m.unloaded_tabs} unloaded) — Click to Free RAM Now`;
@@ -466,19 +469,13 @@
     sendIpc({ cmd: 'sleep_inactive_tabs' });
 
     els.btnEcoRam.classList.add('freed');
-    setTextIfChanged(els.ecoRamText, 'Freed!');
     setTextIfChanged(els.btnFreeRamLabel, 'RAM Freed!');
 
     if (freeRamFeedbackTimer) clearTimeout(freeRamFeedbackTimer);
     freeRamFeedbackTimer = setTimeout(() => {
       els.btnEcoRam.classList.remove('freed');
       setTextIfChanged(els.btnFreeRamLabel, 'Free RAM Now');
-      if (state.memory) {
-        setTextIfChanged(els.ecoRamText, formatMb(state.memory.total_working_set_mb));
-      } else {
-        setTextIfChanged(els.ecoRamText, 'Eco');
-      }
-    }, 1500);
+    }, 1400);
   }
 
   /* ==================== CHROME RENDERING (IN-PLACE PATCHING) ==================== */
@@ -488,13 +485,6 @@
     els.privatePill.hidden = !state.isPrivate;
     els.historyPrivateBanner.hidden = !state.isPrivate;
     els.ntpPrivateBanner.hidden = !state.isPrivate;
-    els.ntpBrand.hidden = state.isPrivate;
-    setTextIfChanged(
-      els.ntpFooterNote,
-      state.isPrivate
-        ? 'Private Mode · Brave Shields UP · Zero-WebView New Tab · Zero history saved'
-        : 'Brave Shields UP · Zero-WebView New Tab · Fast, private, lightweight'
-    );
 
     if (lastIsMaximized !== state.isMaximized) {
       lastIsMaximized = state.isMaximized;
@@ -739,33 +729,25 @@
   }
 
   function updateSecurityIcon(url, isTyping) {
-    els.iconSecHttps.hidden = true;
-    els.iconSecHttp.hidden = true;
-    els.iconSecInternal.hidden = true;
-    els.iconSecSearch.hidden = true;
+    setHidden(els.iconSecHttps, true);
+    setHidden(els.iconSecHttp, true);
+    setHidden(els.iconSecSearch, true);
     els.omniboxSecurity.className = 'omnibox-security';
 
-    if (isTyping) {
-      els.iconSecSearch.hidden = false;
-      els.omniboxSecurity.title = 'Search or navigate';
-      return;
-    }
-
-    if (!url || url.startsWith('brave://') || url.startsWith('brave-ntp://')) {
-      els.iconSecInternal.hidden = false;
-      els.omniboxSecurity.classList.add('is-internal');
-      els.omniboxSecurity.title = 'Brave Rust internal page';
+    if (isTyping || isNewTabUrl(url) || url.startsWith('brave://')) {
+      setHidden(els.iconSecSearch, false);
+      els.omniboxSecurity.title = 'Search or enter address';
     } else if (url.startsWith('https://')) {
-      els.iconSecHttps.hidden = false;
+      setHidden(els.iconSecHttps, false);
       els.omniboxSecurity.classList.add('is-https');
       els.omniboxSecurity.title = 'Connection is secure (HTTPS)';
     } else if (url.startsWith('http://')) {
-      els.iconSecHttp.hidden = false;
+      setHidden(els.iconSecHttp, false);
       els.omniboxSecurity.classList.add('is-http');
       els.omniboxSecurity.title = 'Connection is not secure (HTTP)';
     } else {
-      els.iconSecSearch.hidden = false;
-      els.omniboxSecurity.title = 'Address';
+      setHidden(els.iconSecSearch, false);
+      els.omniboxSecurity.title = 'Search or enter address';
     }
   }
 
@@ -775,8 +757,8 @@
     els.btnForward.disabled = !(tab && tab.can_go_forward);
 
     const loading = Boolean(tab && tab.is_loading);
-    els.iconReload.hidden = loading;
-    els.iconStop.hidden = !loading;
+    setHidden(els.iconReload, loading);
+    setHidden(els.iconStop, !loading);
     els.btnReload.title = loading ? 'Stop loading (Esc)' : 'Reload (F5)';
     els.btnReload.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload');
 
@@ -1292,13 +1274,17 @@
   els.btnEcoRam.addEventListener('click', triggerSleepInactiveTabs);
   els.btnFreeRam.addEventListener('click', triggerSleepInactiveTabs);
 
-  // Integrated NTP search & shortcut modal
+  // Integrated NTP search, customize button & shortcut modal
   els.ntpSearchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const input = els.ntpSearchInput.value.trim();
     if (!input) return;
     els.ntpSearchInput.value = '';
     sendIpc({ cmd: 'navigate', input });
+  });
+
+  els.btnNtpCustomize.addEventListener('click', () => {
+    togglePanel('settings');
   });
 
   els.ntpScCancel.addEventListener('click', closeNtpModal);
@@ -1314,7 +1300,7 @@
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) {
       url = `https://${url}`;
     }
-    state.ntpShortcuts.push({ name, url, color: pickColor(name) });
+    state.ntpShortcuts.push({ name, url });
     saveNtpShortcuts();
     renderNtpShortcuts();
     closeNtpModal();

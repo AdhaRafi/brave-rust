@@ -4,50 +4,51 @@
   --toolbar-height: 40px;
   --side-panel-width: 320px;
 
-  /* Authentic Brave Dark Palette */
-  --bg-titlebar: #17171f;
-  --bg-toolbar: #26262f;
-  --bg-tab-active: #26262f;
-  --bg-tab-hover: #24242e;
-  --bg-input: #1b1b22;
-  --bg-input-focus: #15151b;
-  --bg-panel: #1d1d26;
-  --bg-card: #26262f;
-  --bg-surface-hover: #31313d;
+  /* Authentic Brave Refresh Dark Palette */
+  --bg-titlebar: #141519;
+  --bg-toolbar: #202128;
+  --bg-tab-active: #282930;
+  --bg-tab-hover: rgba(255, 255, 255, 0.06);
+  --bg-input: #1b1c22;
+  --bg-input-hover: #21222a;
+  --bg-input-focus: #16171d;
+  --bg-panel: #1c1d24;
+  --bg-card: #25262f;
+  --bg-surface-hover: rgba(255, 255, 255, 0.08);
 
-  --border-hairline: #343440;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.15);
 
-  --text-primary: #f0f0f5;
-  --text-secondary: #a5a7b8;
-  --text-muted: #727488;
+  --text-primary: #f0f1f5;
+  --text-secondary: #a1a4b3;
+  --text-muted: #767989;
 
   --accent: #fb542b;
-  --accent-bright: #ff5500;
+  --accent-bright: #fb542b;
   --accent-hover: #ff693d;
-  --accent-soft: rgba(251, 84, 43, 0.17);
+  --accent-soft: rgba(251, 84, 43, 0.16);
   --accent-ring: rgba(251, 84, 43, 0.45);
 
   --success: #34d399;
   --success-soft: rgba(52, 211, 153, 0.14);
-  --warning: #fbbf24;
+  --warning: #eab308;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.15);
 
-  /* Integrated Zero-WebView NTP Tokens */
+  /* Authentic Brave Dark Twilight Wallpaper Gradient */
   --ntp-backdrop:
-    radial-gradient(68% 58% at 12% 8%, rgba(251, 84, 43, 0.24), transparent 64%),
-    radial-gradient(62% 56% at 88% 14%, rgba(124, 58, 237, 0.22), transparent 66%),
-    radial-gradient(74% 52% at 50% 98%, rgba(227, 36, 68, 0.14), transparent 68%),
-    linear-gradient(165deg, #161622 0%, #1d1b2c 48%, #151420 100%);
-  --ntp-tile-bg: rgba(255, 255, 255, 0.068);
-  --ntp-tile-hover: rgba(255, 255, 255, 0.125);
-  --ntp-search-bg: rgba(23, 23, 33, 0.84);
-  --ntp-border: rgba(255, 255, 255, 0.12);
-  --ntp-border-hover: rgba(255, 255, 255, 0.26);
-  --ntp-orange: #ff5500;
-  --ntp-violet: #a78bfa;
+    radial-gradient(65% 58% at 15% 18%, rgba(79, 55, 165, 0.34), transparent 68%),
+    radial-gradient(58% 55% at 86% 24%, rgba(168, 42, 92, 0.28), transparent 66%),
+    radial-gradient(72% 54% at 62% 96%, rgba(196, 56, 72, 0.22), transparent 68%),
+    linear-gradient(135deg, #12131c 0%, #1e1633 48%, #2a1528 100%);
+  --ntp-tile-bg: rgba(30, 31, 40, 0.72);
+  --ntp-tile-hover: rgba(42, 44, 56, 0.88);
+  --ntp-search-bg: rgba(26, 27, 36, 0.78);
+  --ntp-border: rgba(255, 255, 255, 0.11);
+  --ntp-border-hover: rgba(255, 255, 255, 0.24);
+  --ntp-orange: #fb542b;
+  --ntp-violet: #a37cf0;
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -59,19 +60,20 @@
 
 /* Authentic Brave Private Mode Palette */
 body.private-mode {
-  --bg-titlebar: #241639;
-  --bg-toolbar: #33204f;
-  --bg-tab-active: #33204f;
-  --bg-tab-hover: #2d1c46;
-  --bg-input: #211435;
-  --bg-input-focus: #1a0f2b;
-  --bg-panel: #281840;
-  --bg-card: #33204f;
-  --bg-surface-hover: #3f2961;
+  --bg-titlebar: #1f1232;
+  --bg-toolbar: #2d1b47;
+  --bg-tab-active: #392459;
+  --bg-tab-hover: rgba(210, 180, 255, 0.08);
+  --bg-input: #221436;
+  --bg-input-hover: #281840;
+  --bg-input-focus: #1b0f2c;
+  --bg-panel: #26163d;
+  --bg-card: #321e50;
+  --bg-surface-hover: rgba(210, 180, 255, 0.11);
 
-  --border-hairline: #49326d;
-  --border-subtle: rgba(196, 165, 255, 0.13);
-  --border-strong: rgba(196, 165, 255, 0.25);
+  --border-hairline: rgba(206, 178, 255, 0.14);
+  --border-subtle: rgba(206, 178, 255, 0.11);
+  --border-strong: rgba(206, 178, 255, 0.24);
 
   --accent: #a37cf0;
   --accent-bright: #b794f6;
@@ -80,15 +82,15 @@ body.private-mode {
   --accent-ring: rgba(163, 124, 240, 0.5);
 
   --ntp-backdrop:
-    radial-gradient(68% 56% at 16% 10%, rgba(163, 124, 240, 0.30), transparent 64%),
-    radial-gradient(60% 54% at 86% 18%, rgba(109, 40, 217, 0.28), transparent 68%),
-    radial-gradient(70% 50% at 50% 96%, rgba(192, 132, 252, 0.12), transparent 66%),
-    linear-gradient(165deg, #211335 0%, #2d1a4a 52%, #1d1030 100%);
-  --ntp-tile-bg: rgba(196, 165, 255, 0.09);
-  --ntp-tile-hover: rgba(196, 165, 255, 0.16);
-  --ntp-search-bg: rgba(31, 18, 52, 0.88);
-  --ntp-border: rgba(196, 165, 255, 0.18);
-  --ntp-border-hover: rgba(196, 165, 255, 0.36);
+    radial-gradient(66% 56% at 16% 12%, rgba(163, 124, 240, 0.30), transparent 64%),
+    radial-gradient(60% 54% at 84% 20%, rgba(109, 40, 217, 0.28), transparent 68%),
+    radial-gradient(70% 50% at 52% 96%, rgba(192, 132, 252, 0.14), transparent 66%),
+    linear-gradient(145deg, #1a102b 0%, #281645 52%, #1d1030 100%);
+  --ntp-tile-bg: rgba(45, 27, 71, 0.72);
+  --ntp-tile-hover: rgba(60, 36, 94, 0.88);
+  --ntp-search-bg: rgba(32, 19, 54, 0.82);
+  --ntp-border: rgba(206, 178, 255, 0.16);
+  --ntp-border-hover: rgba(206, 178, 255, 0.34);
   --ntp-orange: #c4b5fd;
   --ntp-violet: #e9d5ff;
 }
@@ -182,25 +184,24 @@ a:focus-visible {
   border-bottom: 1px solid var(--border-hairline);
 }
 
-/* ==================== TITLEBAR & TAB STRIP (36px) ==================== */
+/* ==================== TITLEBAR & FLOATING BRAVE REFRESH TABS (36px) ==================== */
 
 .titlebar {
   height: var(--tabstrip-height);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   padding-left: 8px;
   background: var(--bg-titlebar);
-  gap: 4px;
+  gap: 2px;
 }
 
 .private-pill {
-  align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 23px;
+  height: 24px;
   padding: 0 9px;
-  margin-right: 2px;
+  margin-right: 4px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
   border: 1px solid rgba(196, 165, 255, 0.25);
@@ -213,39 +214,40 @@ a:focus-visible {
 
 .tab-strip {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
+  align-items: center;
+  gap: 2px;
   height: 100%;
   min-width: 0;
   max-width: calc(100% - 216px);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  padding-top: 4px;
 }
 
 .tab-strip::-webkit-scrollbar {
   display: none;
 }
 
+/* Floating Rounded Brave Refresh Pill Tabs */
 .tab {
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 28px;
-  margin-bottom: 4px;
-  min-width: 96px;
-  max-width: 220px;
-  width: 192px;
-  flex: 0 1 192px;
-  padding: 0 7px 0 10px;
-  border-radius: 7px;
+  height: 29px;
+  margin: 4px 2px 3px;
+  min-width: 104px;
+  max-width: 224px;
+  width: 196px;
+  flex: 0 1 196px;
+  padding: 0 8px 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   contain: layout style;
-  transition: background-color 100ms ease, color 100ms ease, opacity 120ms ease;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease, opacity 120ms ease;
 }
 
 .tab:hover {
@@ -254,22 +256,17 @@ a:focus-visible {
 }
 
 .tab.active {
-  height: 32px;
-  margin-bottom: 0;
-  padding-bottom: 2px;
-  border-radius: 9px 9px 0 0;
   background: var(--bg-tab-active);
   color: var(--text-primary);
-  border-top: 1px solid var(--border-hairline);
-  border-left: 1px solid var(--border-hairline);
-  border-right: 1px solid var(--border-hairline);
+  border-color: var(--border-hairline);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .tab.pinned {
-  min-width: 40px;
-  max-width: 42px;
-  width: 42px;
-  flex: 0 0 42px;
+  min-width: 38px;
+  max-width: 40px;
+  width: 38px;
+  flex: 0 0 38px;
   justify-content: center;
   padding: 0 6px;
 }
@@ -389,11 +386,10 @@ a:focus-visible {
 }
 
 .new-tab-btn {
-  align-self: center;
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  margin-left: 1px;
+  margin-left: 2px;
 }
 
 .titlebar-drag-spacer {
@@ -436,7 +432,7 @@ a:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 10px 0 8px;
+  padding: 0 8px;
   background: var(--bg-toolbar);
 }
 
@@ -470,61 +466,56 @@ a:focus-visible {
 }
 
 .icon-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
 }
 
-.toolbar-sep {
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--border-hairline);
+.eco-ram-btn.freed {
+  color: var(--success);
+  background: var(--success-soft);
 }
 
-/* Brave Recessed Omnibox Pill */
+/* Authentic Brave Omnibox Pill */
 
 .omnibox-wrap {
   flex: 1;
-  min-width: 120px;
+  min-width: 140px;
   height: 30px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 5px 0 11px;
-  border-radius: var(--radius-pill);
+  gap: 7px;
+  padding: 0 4px 0 11px;
+  border-radius: 15px;
   background: var(--bg-input);
-  border: 1px solid var(--border-hairline);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   transition: border-color 110ms ease, background-color 110ms ease, box-shadow 110ms ease;
 }
 
 .omnibox-wrap:hover {
-  border-color: rgba(255, 255, 255, 0.16);
+  background: var(--bg-input-hover);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .omnibox-wrap:focus-within {
   background: var(--bg-input-focus);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
 }
 
 .omnibox-security {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-muted);
+  color: #8b8e9b;
   flex-shrink: 0;
 }
 
 .omnibox-security.is-https {
-  color: var(--text-secondary);
+  color: #9ca3af;
 }
 
 .omnibox-security.is-http {
-  color: var(--warning);
-}
-
-.omnibox-security.is-internal {
-  color: var(--accent);
+  color: #d97706;
 }
 
 .omnibox-field {
@@ -578,7 +569,15 @@ a:focus-visible {
 }
 
 .omnibox-input::placeholder {
-  color: var(--text-muted);
+  color: #7c7f8f;
+}
+
+/* Bookmark & Brave Lion Shields INSIDE right end of Omnibox */
+.omnibox-end-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .omnibox-bookmark {
@@ -606,32 +605,28 @@ a:focus-visible {
   fill: var(--accent);
 }
 
-/* Authentic Brave Lion Shields Toolbar Button */
-
 .shields-btn {
   position: relative;
-  height: 28px;
-  min-width: 32px;
-  padding: 0 7px;
-  border-radius: var(--radius-sm);
+  width: 26px;
+  height: 24px;
+  border-radius: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
   transition: background-color 90ms ease, opacity 110ms ease;
 }
 
 .shields-btn:hover {
-  background: var(--bg-surface-hover);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .shields-btn.active {
-  background: var(--accent-soft);
+  background: rgba(255, 255, 255, 0.13);
 }
 
 .shields-lion {
-  width: 19px;
-  height: 22px;
+  width: 16px;
+  height: 18px;
 }
 
 .shields-btn.shields-down .shields-lion {
@@ -640,56 +635,25 @@ a:focus-visible {
 }
 
 .shields-badge {
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #fb542b;
   color: #ffffff;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  line-height: 15px;
+  line-height: 12px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--bg-input);
 }
 
 .shields-btn.shields-down .shields-badge {
   background: var(--text-muted);
-}
-
-/* Live Eco / RAM Pill in Toolbar */
-
-.eco-ram-pill {
-  height: 26px;
-  padding: 0 8px;
-  margin: 0 2px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-input);
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
-}
-
-.eco-ram-pill:hover {
-  background: var(--success-soft);
-  border-color: rgba(52, 211, 153, 0.4);
-  color: var(--text-primary);
-}
-
-.eco-ram-pill.freed {
-  background: var(--success-soft);
-  border-color: var(--success);
-  color: var(--success);
-}
-
-.eco-leaf {
-  color: var(--success);
 }
 
 /* ==================== AUTOCOMPLETE STRIP ==================== */
@@ -772,7 +736,7 @@ body.panel-open .autocomplete-strip {
   white-space: nowrap;
 }
 
-/* ==================== ZERO-WEBVIEW INTEGRATED NTP ==================== */
+/* ==================== AUTHENTIC REAL BRAVE NEW TAB PAGE ==================== */
 
 .ntp-view {
   position: fixed;
@@ -782,7 +746,7 @@ body.panel-open .autocomplete-strip {
   bottom: 0;
   z-index: 5;
   overflow-y: auto;
-  background-color: var(--bg-titlebar);
+  background-color: #12131c;
   background-image: var(--ntp-backdrop);
   contain: layout style;
 }
@@ -795,22 +759,27 @@ body.panel-open .ntp-view {
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 30px 40px 20px;
+  padding: 28px 36px 22px;
 }
 
-.ntp-topbar {
+.ntp-top-area {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
-  flex-wrap: wrap;
+}
+
+.ntp-top-left {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
 }
 
 .ntp-stats-strip {
   display: flex;
   align-items: flex-start;
   gap: 32px;
-  padding: 2px;
 }
 
 .ntp-stat-item {
@@ -821,10 +790,10 @@ body.panel-open .ntp-view {
 }
 
 .ntp-stat-value {
-  font-size: 36px;
-  font-weight: 600;
+  font-size: 34px;
+  font-weight: 400;
   line-height: 1.08;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -833,32 +802,139 @@ body.panel-open .ntp-view {
 .ntp-stat-white { color: #f8fafc; }
 
 .ntp-stat-label {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(240, 241, 248, 0.72);
 }
 
+/* Top-Right Ultra-Light Brave Clock */
 .ntp-clock-wrap {
   text-align: right;
-  padding-top: 2px;
+  flex-shrink: 0;
   contain: layout style;
 }
 
 .ntp-clock {
-  font-size: 46px;
+  font-size: 52px;
   font-weight: 300;
   line-height: 1;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: rgba(255, 255, 255, 0.94);
   font-variant-numeric: tabular-nums;
 }
 
-.ntp-date {
-  margin-top: 5px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
+/* Left-Aligned Top Sites Row directly below Stats */
+.ntp-shortcuts-section {
+  max-width: 560px;
 }
 
+.ntp-shortcuts-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.ntp-tile {
+  position: relative;
+  width: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.ntp-tile-box {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  background: var(--ntp-tile-bg);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 110ms ease, border-color 110ms ease, transform 120ms ease;
+}
+
+.ntp-tile:hover .ntp-tile-box {
+  background: var(--ntp-tile-hover);
+  border-color: var(--ntp-border-hover);
+  transform: translateY(-2px);
+}
+
+.ntp-tile-icon {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.ntp-tile-icon-lion {
+  width: 25px;
+  height: 29px;
+}
+
+.ntp-tile-wiki {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 24px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1;
+}
+
+.ntp-tile-name {
+  max-width: 68px;
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(240, 241, 248, 0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.ntp-tile:hover .ntp-tile-name {
+  color: #ffffff;
+}
+
+.ntp-tile-remove {
+  position: absolute;
+  top: -4px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(18, 19, 28, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+}
+
+.ntp-tile:hover .ntp-tile-remove {
+  opacity: 1;
+}
+
+.ntp-tile-remove:hover {
+  background: #e81123;
+  border-color: #e81123;
+  color: #ffffff;
+}
+
+.ntp-tile-add .ntp-tile-box {
+  background: rgba(30, 31, 40, 0.45);
+  border-style: dashed;
+  color: rgba(240, 241, 248, 0.7);
+  font-size: 22px;
+  font-weight: 300;
+}
+
+/* Center Sleek Frosted Brave Search Pill */
 .ntp-center {
   flex: 1;
   display: flex;
@@ -866,47 +942,29 @@ body.panel-open .ntp-view {
   align-items: center;
   justify-content: center;
   gap: 22px;
-  padding: 24px 0 38px;
+  padding: 18px 0 44px;
   width: 100%;
-  max-width: 720px;
+  max-width: 620px;
   margin: 0 auto;
-}
-
-.ntp-brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-
-.ntp-brand-lion {
-  width: 40px;
-  height: 46px;
-  filter: drop-shadow(0 6px 16px rgba(251, 84, 43, 0.34));
-}
-
-.ntp-brand-name {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
 }
 
 .ntp-private-card {
   width: 100%;
-  max-width: 600px;
+  max-width: 560px;
   display: flex;
   align-items: center;
   gap: 18px;
   padding: 18px 22px;
-  border-radius: 16px;
-  background: rgba(51, 32, 79, 0.72);
+  border-radius: 14px;
+  background: rgba(45, 27, 71, 0.76);
   border: 1px solid var(--ntp-border);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
 }
 
 .ntp-private-emblem {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
   background: var(--accent-soft);
   border: 1px solid rgba(196, 165, 255, 0.28);
   color: #ede9fe;
@@ -923,9 +981,8 @@ body.panel-open .ntp-view {
 
 .ntp-private-copy h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: 17px;
+  font-weight: 600;
 }
 
 .ntp-private-copy p {
@@ -937,33 +994,40 @@ body.panel-open .ntp-view {
 
 .ntp-search-form {
   width: 100%;
-  max-width: 600px;
-  height: 50px;
+  max-width: 540px;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 7px 0 18px;
-  border-radius: 999px;
+  padding: 0 10px 0 15px;
+  border-radius: 22px;
   background: var(--ntp-search-bg);
-  border: 1px solid var(--ntp-border);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ntp-search-form:hover {
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .ntp-search-form:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36), 0 0 0 3px var(--accent-soft);
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(24, 25, 34, 0.92);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
 }
 
-.ntp-search-icon {
-  color: var(--text-muted);
-  display: flex;
+.ntp-search-brand {
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.ntp-search-icon svg {
-  width: 18px;
-  height: 18px;
+.ntp-search-lion {
+  width: 17px;
+  height: 20px;
+  display: block;
 }
 
 .ntp-search-input {
@@ -973,7 +1037,7 @@ body.panel-open .ntp-view {
   padding: 0;
   border: none;
   background: transparent;
-  font-size: 15px;
+  font-size: 14px;
   color: #f8fafc;
   outline: none;
   user-select: text;
@@ -984,139 +1048,60 @@ body.panel-open .ntp-view {
 }
 
 .ntp-search-input::placeholder {
-  color: var(--text-muted);
+  color: rgba(220, 223, 236, 0.54);
 }
 
 .ntp-search-submit {
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
-  background: var(--accent);
-  color: #ffffff;
+  color: rgba(220, 223, 236, 0.68);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 110ms ease, transform 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .ntp-search-submit:hover {
-  background: var(--accent-hover);
-  transform: scale(1.04);
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
 }
 
 .ntp-search-submit svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 
-.ntp-shortcuts-section {
-  width: 100%;
-  max-width: 650px;
-}
-
-.ntp-shortcuts-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
-  gap: 12px;
-}
-
-.ntp-tile {
-  position: relative;
+/* Bottom-Right Subtle Customize Button */
+.ntp-bottom-bar {
   display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
   align-items: center;
-  gap: 8px;
-  padding: 14px 8px 12px;
-  border-radius: 14px;
-  background: var(--ntp-tile-bg);
-  border: 1px solid var(--ntp-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  text-decoration: none;
-  color: #f8fafc;
-  cursor: pointer;
-  transition: background-color 110ms ease, border-color 110ms ease, transform 120ms ease;
 }
 
-.ntp-tile:hover {
-  background: var(--ntp-tile-hover);
-  border-color: var(--ntp-border-hover);
-  transform: translateY(-2px);
-}
-
-.ntp-tile-avatar {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  font-weight: 700;
-  color: #ffffff;
-  letter-spacing: -0.02em;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
-}
-
-.ntp-tile-name {
-  max-width: 100%;
+.ntp-customize-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 16px;
+  background: rgba(26, 27, 36, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(240, 241, 248, 0.84);
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ntp-tile:hover .ntp-tile-name {
-  color: #f8fafc;
-}
-
-.ntp-tile-remove {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.52);
-  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+  gap: 6px;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
-.ntp-tile:hover .ntp-tile-remove {
-  opacity: 1;
-}
-
-.ntp-tile-remove:hover {
-  background: #e81123;
+.ntp-customize-btn:hover {
+  background: rgba(38, 40, 52, 0.88);
+  border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
 }
 
-.ntp-tile-add {
-  border-style: dashed;
-  background: rgba(255, 255, 255, 0.025);
-  box-shadow: none;
-}
-
-.ntp-tile-add .ntp-tile-avatar {
-  background: rgba(255, 255, 255, 0.09);
-  color: var(--text-secondary);
-  font-size: 22px;
-  font-weight: 400;
-  box-shadow: none;
-}
-
-.ntp-footer {
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
+/* Modal */
 .ntp-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1132,7 +1117,7 @@ body.panel-open .ntp-view {
   max-width: calc(100vw - 32px);
   padding: 20px;
   border-radius: 14px;
-  background: #22222d;
+  background: #22232d;
   border: 1px solid var(--ntp-border-hover);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
   display: flex;
