@@ -202,12 +202,14 @@ body.glass-solid .ntp-tile-box,
 body.glass-solid .ntp-search-form,
 body.glass-solid .ntp-customize-btn,
 body.glass-solid .autocomplete-strip,
-body.glass-solid .find-bar {
+body.glass-solid .find-bar,
+body.glass-solid .zoom-bar {
   backdrop-filter: none;
 }
 
 body.glass-solid .autocomplete-strip,
-body.glass-solid .find-bar {
+body.glass-solid .find-bar,
+body.glass-solid .zoom-bar {
   background: #1b1d26;
 }
 
@@ -861,8 +863,60 @@ a:focus-visible {
 .omnibox-end-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex-shrink: 0;
+}
+
+.omnibox-zoom-pill {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    border-color var(--dur-fast) var(--ease-out-snappy),
+    box-shadow var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.omnibox-zoom-pill:hover {
+  background: rgba(255, 255, 255, 0.21);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.omnibox-zoom-pill:active {
+  transform: scale(0.94);
+}
+
+.omnibox-zoom-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 1px rgba(251, 84, 43, 0.28);
+}
+
+.omnibox-zoom-pill.zoom-pop {
+  animation: zoomPop 220ms var(--ease-spring) both;
+}
+
+@keyframes zoomPop {
+  0% { transform: scale(0.84); opacity: 0.7; }
+  60% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.omnibox-zoom-label {
+  letter-spacing: -0.01em;
 }
 
 .omnibox-bookmark {
@@ -1139,6 +1193,118 @@ body.panel-open .find-bar {
   width: 22px;
   height: 22px;
   border-radius: 50%;
+}
+
+/* ==================== FLOATING GLASS ZOOM POPOVER BAR (40px) ==================== */
+
+.zoom-bar {
+  position: fixed;
+  top: var(--chrome-top-height);
+  left: 0;
+  right: var(--sidebar-rail-width);
+  height: 40px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px;
+  background: rgba(16, 18, 32, 0.74);
+  backdrop-filter: blur(16px) saturate(170%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 6px 18px rgba(0, 0, 0, 0.28);
+  animation: dropdownEnter var(--dur-fast) var(--ease-out-snappy) both;
+}
+
+body.panel-open .zoom-bar {
+  right: calc(var(--sidebar-rail-width) + var(--side-panel-width));
+}
+
+.zoom-bar-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 5px 0 11px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.zoom-bar-icon {
+  color: var(--text-secondary);
+}
+
+.zoom-bar-val {
+  min-width: 40px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-bar-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.zoom-bar-step-btn {
+  width: 24px;
+  height: 20px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.zoom-bar-step-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.zoom-bar-step-btn:active {
+  transform: scale(0.90);
+}
+
+.zoom-bar-reset-btn {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 11px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-snappy),
+    opacity var(--dur-fast) var(--ease-out-snappy),
+    transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.zoom-bar-reset-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.zoom-bar-reset-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.zoom-bar-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+body.top-strip-bar-open .ntp-view {
+  top: calc(var(--chrome-top-height) + 40px);
 }
 
 /* ==================== 21st.dev LIQUID GLASS ZERO-WEBVIEW NTP ==================== */
@@ -2635,6 +2801,11 @@ body.private-mode .ntp-modal-card {
   min-width: 44px;
   padding: 0 6px;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.zoom-val.is-zoomed {
+  color: var(--accent-bright);
 }
 
 .zoom-btn:hover,

@@ -64,6 +64,7 @@
     ntpShortcuts: [],
     ntpVisible: false,
     findBarOpen: false,
+    zoomBarOpen: false,
     autocomplete: {
       query: '',
       suggestions: [],
@@ -94,6 +95,7 @@
   let ntpClockTimer = null;
   let wpStatusTimer = null;
   let browsingDataStatusTimer = null;
+  let zoomBarStepPending = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -117,6 +119,9 @@
     iconSecSearch: $('icon-sec-search'),
     omniboxDisplay: $('omnibox-display'),
     omnibox: $('omnibox'),
+    btnOmniboxZoom: $('btn-omnibox-zoom'),
+    omniboxZoomPlusV: $('omnibox-zoom-plus-v'),
+    omniboxZoomLabel: $('omnibox-zoom-label'),
     btnBookmarkStar: $('btn-bookmark-star'),
     btnShields: $('btn-shields'),
     shieldsBadge: $('shields-badge'),
@@ -135,8 +140,17 @@
     btnFindPrev: $('btn-find-prev'),
     btnFindNext: $('btn-find-next'),
     btnFindClose: $('btn-find-close'),
+    // Zoom popover bar
+    zoomBar: $('zoom-bar'),
+    zoomBarPlusV: $('zoom-bar-plus-v'),
+    zoomBarVal: $('zoom-bar-val'),
+    btnZoomBarOut: $('btn-zoom-bar-out'),
+    btnZoomBarIn: $('btn-zoom-bar-in'),
+    btnZoomBarReset: $('btn-zoom-bar-reset'),
+    btnZoomBarClose: $('btn-zoom-bar-close'),
     // Integrated Zero-WebView NTP
     ntpView: $('ntp-view'),
+    ntpShell: $('ntp-shell'),
     ntpBlocked: $('ntp-blocked'),
     ntpBandwidth: $('ntp-bandwidth'),
     ntpTimeSaved: $('ntp-time-saved'),
@@ -772,12 +786,47 @@
     renderZoomUi();
   }
 
-  function renderZoomUi() {
-    const pct = Math.max(50, Math.min(200, Number(state.settings.zoom_percent) || 100));
+  function renderZoomUi(animate) {
+    const pct = Math.max(25, Math.min(500, Math.round(Number(state.settings.zoom_percent) || 100)));
+    const isZoomed = pct !== 100;
+    const isZoomOut = pct < 100;
+
     setTextIfChanged(els.menuZoomReset, `${pct}%`);
+    if (els.menuZoomReset) {
+      els.menuZoomReset.classList.toggle('is-zoomed', isZoomed);
+    }
     if (els.menuFullscreen) {
       els.menuFullscreen.classList.toggle('active', Boolean(state.isFullscreen));
     }
+
+    if (els.btnOmniboxZoom) {
+      const wasHidden = els.btnOmniboxZoom.hidden;
+      els.btnOmniboxZoom.hidden = !isZoomed;
+      setTextIfChanged(els.omniboxZoomLabel, `${pct}%`);
+      setHidden(els.omniboxZoomPlusV, isZoomOut);
+      els.btnOmniboxZoom.title = `Page zoom: ${pct}% — Click to adjust or reset`;
+      els.btnOmniboxZoom.setAttribute('aria-label', `Page zoom ${pct}%`);
+      if (isZoomed && (animate || wasHidden)) {
+        triggerAnimClass(els.btnOmniboxZoom, 'zoom-pop');
+      }
+    }
+
+    if (els.zoomBarVal) {
+      setTextIfChanged(els.zoomBarVal, `${pct}%`);
+      setHidden(els.zoomBarPlusV, isZoomOut);
+    }
+    if (els.btnZoomBarReset) {
+      els.btnZoomBarReset.disabled = !isZoomed;
+    }
+
+    // Visually zoom Zero-WebView NTP content without touching Chrome UI chrome/panels
+    if (els.ntpShell) {
+      els.ntpShell.style.zoom = isZoomed ? `${pct}%` : '';
+    }
+  }
+
+  function syncTopStripBarClass() {
+    document.body.classList.toggle('top-strip-bar-open', state.findBarOpen || state.zoomBarOpen);
   }
 
   function setSettingsTab(tabName) {
@@ -793,12 +842,19 @@
     els.stabMemory.hidden = tabName !== 'memory';
   }
 
-  /* ==================== FIND IN PAGE BAR (40px) ==================== */
+  /* ==================== FIND IN PAGE & ZOOM BARS (40px) ==================== */
 
   function openFindBar() {
+    if (state.zoomBarOpen) {
+      state.zoomBarOpen = false;
+      els.zoomBar.hidden = true;
+      els.btnOmniboxZoom.classList.remove('active');
+      els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
+    }
     closeAutocomplete();
     state.findBarOpen = true;
     els.findBar.hidden = false;
+    syncTopStripBarClass();
     emitTopStripHeight(40);
     els.findInput.focus();
     els.findInput.select();
@@ -808,8 +864,36 @@
     if (!state.findBarOpen) return;
     state.findBarOpen = false;
     els.findBar.hidden = true;
-    emitTopStripHeight(0);
+    syncTopStripBarClass();
+    emitTopStripHeight(state.zoomBarOpen ? 40 : 0);
     sendIpc({ cmd: 'stop_find_in_page' });
+  }
+
+  function openZoomBar() {
+    if (state.findBarOpen) {
+      state.findBarOpen = false;
+      els.findBar.hidden = true;
+      sendIpc({ cmd: 'stop_find_in_page' });
+    }
+    closeAutocomplete();
+    state.zoomBarOpen = true;
+    els.zoomBar.hidden = false;
+    els.btnOmniboxZoom.classList.add('active');
+    els.btnOmniboxZoom.setAttribute('aria-expanded', 'true');
+    syncTopStripBarClass();
+    renderZoomUi(false);
+    emitTopStripHeight(40);
+  }
+
+  function closeZoomBar() {
+    zoomBarStepPending = false;
+    if (!state.zoomBarOpen) return;
+    state.zoomBarOpen = false;
+    els.zoomBar.hidden = true;
+    els.btnOmniboxZoom.classList.remove('active');
+    els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
+    syncTopStripBarClass();
+    emitTopStripHeight(state.findBarOpen ? 40 : 0);
   }
 
   /* ==================== CHROME RENDERING (IN-PLACE PATCHING) ==================== */
@@ -1562,7 +1646,7 @@
     els.autocompleteStrip.hidden = true;
     els.autocompleteList.replaceChildren();
     els.omnibox.setAttribute('aria-expanded', 'false');
-    emitTopStripHeight(state.findBarOpen ? 40 : 0);
+    emitTopStripHeight(state.findBarOpen || state.zoomBarOpen ? 40 : 0);
   }
 
   function renderAutocomplete() {
@@ -1577,6 +1661,13 @@
       els.findBar.hidden = true;
       sendIpc({ cmd: 'stop_find_in_page' });
     }
+    if (state.zoomBarOpen) {
+      state.zoomBarOpen = false;
+      els.zoomBar.hidden = true;
+      els.btnOmniboxZoom.classList.remove('active');
+      els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
+    }
+    syncTopStripBarClass();
 
     const frag = document.createDocumentFragment();
     items.forEach((item, idx) => {
@@ -1770,10 +1861,26 @@
         if (state.sidePanel === 'menu') renderZoomUi();
         break;
 
-      case 'zoom_changed':
-        state.settings.zoom_percent = Number(ev.zoom_percent) || 100;
-        renderZoomUi();
+      case 'zoom_changed': {
+        const prevPct = Math.round(Number(state.settings.zoom_percent) || 100);
+        const nextPct = Math.max(25, Math.min(500, Math.round(Number(ev.zoom_percent) || 100)));
+        state.settings.zoom_percent = nextPct;
+        renderZoomUi(prevPct !== nextPct);
+        if (nextPct === 100) {
+          if (!zoomBarStepPending && state.zoomBarOpen) {
+            closeZoomBar();
+          }
+        } else if (
+          prevPct !== nextPct &&
+          state.sidePanel !== 'menu' &&
+          !state.autocomplete.open &&
+          !state.findBarOpen
+        ) {
+          openZoomBar();
+        }
+        zoomBarStepPending = false;
         break;
+      }
 
       case 'fullscreen_changed':
         state.isFullscreen = Boolean(ev.is_fullscreen);
@@ -1841,6 +1948,9 @@
   /* ==================== USER INTERACTIONS ==================== */
 
   document.addEventListener('mousedown', (e) => {
+    if (state.zoomBarOpen && !e.target.closest('#zoom-bar, #btn-omnibox-zoom')) {
+      closeZoomBar();
+    }
     if (e.button !== 0) return;
     if (e.target.closest('button, input, select, .tab, .window-controls')) return;
     if (e.target.closest('[data-drag-region]')) {
@@ -1982,6 +2092,26 @@
     if (q) sendIpc({ cmd: 'find_in_page', query: q, forward: false });
   });
   els.btnFindClose.addEventListener('click', closeFindBar);
+
+  // Omnibox Zoom pill & Floating Zoom popover bar interactions
+  els.btnOmniboxZoom.addEventListener('click', () => {
+    if (state.zoomBarOpen) closeZoomBar();
+    else openZoomBar();
+  });
+  els.btnZoomBarOut.addEventListener('click', () => {
+    zoomBarStepPending = true;
+    sendIpc({ cmd: 'set_zoom', delta: -10 });
+  });
+  els.btnZoomBarIn.addEventListener('click', () => {
+    zoomBarStepPending = true;
+    sendIpc({ cmd: 'set_zoom', delta: 10 });
+  });
+  els.btnZoomBarReset.addEventListener('click', () => {
+    zoomBarStepPending = false;
+    sendIpc({ cmd: 'set_zoom', delta: 0 });
+    closeZoomBar();
+  });
+  els.btnZoomBarClose.addEventListener('click', closeZoomBar);
 
   // Extensions actions
   els.btnLoadUnpacked.addEventListener('click', () => {
@@ -2322,6 +2452,12 @@
       return;
     }
 
+    if (e.key === 'Escape' && state.zoomBarOpen) {
+      e.preventDefault();
+      closeZoomBar();
+      return;
+    }
+
     if (ctrl && !e.shiftKey && key === 't') {
       e.preventDefault();
       sendIpc({ cmd: 'new_tab', url: null });
@@ -2363,7 +2499,9 @@
       sendIpc({ cmd: 'set_zoom', delta: -10 });
     } else if (ctrl && e.key === '0') {
       e.preventDefault();
+      zoomBarStepPending = false;
       sendIpc({ cmd: 'set_zoom', delta: 0 });
+      closeZoomBar();
     } else if (e.key === 'F11') {
       e.preventDefault();
       sendIpc({ cmd: 'toggle_fullscreen' });

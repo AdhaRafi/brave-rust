@@ -169,6 +169,25 @@
           </div>
 
           <div class="omnibox-end-actions">
+            <button
+              id="btn-omnibox-zoom"
+              class="omnibox-zoom-pill"
+              type="button"
+              title="Page zoom: 100% — Click to adjust or reset"
+              aria-label="Page zoom"
+              aria-expanded="false"
+              aria-controls="zoom-bar"
+              hidden
+            >
+              <svg class="icon icon-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                <line x1="8" y1="11" x2="14" y2="11" />
+                <line id="omnibox-zoom-plus-v" x1="11" y1="8" x2="11" y2="14" />
+              </svg>
+              <span id="omnibox-zoom-label" class="omnibox-zoom-label">100%</span>
+            </button>
+
             <button id="btn-bookmark-star" class="omnibox-bookmark" type="button" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" hidden>
               <svg class="icon icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M19 21l-7-4.6L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
@@ -281,9 +300,33 @@
       </div>
     </div>
 
+    <!-- Floating Glass Zoom Popover Bar (height: 40px below 76px header; shifts Content WebView via autocomplete_expanded) -->
+    <div id="zoom-bar" class="zoom-bar" role="region" aria-label="Page zoom controls" hidden>
+      <div class="zoom-bar-inner">
+        <svg class="icon icon-14 zoom-bar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <line x1="20" y1="20" x2="16.2" y2="16.2" />
+          <line x1="8" y1="11" x2="14" y2="11" />
+          <line id="zoom-bar-plus-v" x1="11" y1="8" x2="11" y2="14" />
+        </svg>
+        <span id="zoom-bar-val" class="zoom-bar-val">100%</span>
+        <div class="zoom-bar-stepper" role="group" aria-label="Adjust zoom level">
+          <button id="btn-zoom-bar-out" class="zoom-bar-step-btn" type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out">&minus;</button>
+          <button id="btn-zoom-bar-in" class="zoom-bar-step-btn" type="button" title="Zoom in (Ctrl++)" aria-label="Zoom in">+</button>
+        </div>
+        <button id="btn-zoom-bar-reset" class="zoom-bar-reset-btn" type="button" title="Reset zoom to 100% (Ctrl+0)">Reset</button>
+        <button id="btn-zoom-bar-close" class="icon-btn find-nav-btn" type="button" title="Close (Esc)" aria-label="Close zoom controls">
+          <svg class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
     <!-- Zero-WebView Frosted Glass Brave New Tab Page -->
     <main id="ntp-view" class="ntp-view" aria-label="New Tab Page" hidden>
-      <div class="ntp-shell">
+      <div id="ntp-shell" class="ntp-shell">
         <div class="ntp-top-area">
           <div class="ntp-top-left">
             <div class="ntp-stats-strip glass-sheen" aria-label="Brave Shields statistics">

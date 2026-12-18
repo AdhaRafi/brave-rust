@@ -78,6 +78,11 @@ pub enum AppEvent {
         tab_id: TabId,
         favicon: Option<String>,
     },
+    ZoomFactorChanged {
+        window_id: WindowId,
+        tab_id: TabId,
+        zoom_percent: u16,
+    },
     DownloadUpdated {
         item: DownloadItem,
     },
@@ -601,6 +606,7 @@ impl BrowserApp {
         let p_hist = self.proxy.clone();
         let p_aud = self.proxy.clone();
         let p_fav = self.proxy.clone();
+        let p_zoom = self.proxy.clone();
         let p_dl = self.proxy.clone();
         let p_blk = self.proxy.clone();
         let p_https = self.proxy.clone();
@@ -657,6 +663,13 @@ impl BrowserApp {
                     window_id,
                     tab_id,
                     favicon,
+                });
+            }),
+            on_zoom_changed: Box::new(move |zoom_percent| {
+                let _ = p_zoom.send_event(AppEvent::ZoomFactorChanged {
+                    window_id,
+                    tab_id,
+                    zoom_percent,
                 });
             }),
             on_download_update: Box::new(move |item| {
@@ -1108,7 +1121,15 @@ impl BrowserApp {
         if next == self.settings.zoom_percent && delta != 0 {
             return;
         }
-        self.settings.zoom_percent = next;
+        self.apply_zoom_percent(window_id, next, true);
+    }
+
+    fn apply_zoom_percent(&mut self, window_id: WindowId, zoom_percent: u16, force_apply: bool) {
+        let clamped = zoom_percent.clamp(50, 200);
+        if !force_apply && clamped == self.settings.zoom_percent {
+            return;
+        }
+        self.settings.zoom_percent = clamped;
 
         let is_private = self
             .windows
@@ -1122,10 +1143,12 @@ impl BrowserApp {
         for win in self.windows.values() {
             for tab in &win.tabs {
                 if let Some(wv) = &tab.webview {
-                    wv.set_zoom(next);
+                    wv.set_zoom(clamped);
                 }
             }
-            win.emit_chrome(&UiEvent::ZoomChanged { zoom_percent: next });
+            win.emit_chrome(&UiEvent::ZoomChanged {
+                zoom_percent: clamped,
+            });
         }
     }
 
@@ -2396,11 +2419,19 @@ impl BrowserApp {
                                     tab.favicon = None;
                                 }
                                 tab.url = url;
+                                if self.settings.zoom_percent != 100 {
+                                    if let Some(wv) = &tab.webview {
+                                        wv.set_zoom(self.settings.zoom_percent);
+                                    }
+                                }
                             }
                             PageLoadEvent::Finished => {
                                 tab.is_loading = false;
                                 tab.url = url.clone();
                                 if let Some(wv) = &tab.webview {
+                                    if self.settings.zoom_percent != 100 {
+                                        wv.set_zoom(self.settings.zoom_percent);
+                                    }
                                     tab.can_go_back = wv.can_go_back();
                                     tab.can_go_forward = wv.can_go_forward();
                                     if !webview::is_internal_or_chrome_url(&url) {
@@ -2476,6 +2507,11 @@ impl BrowserApp {
                             }
                             tab.url = url;
                         }
+                        if self.settings.zoom_percent != 100 {
+                            if let Some(wv) = &tab.webview {
+                                wv.set_zoom(self.settings.zoom_percent);
+                            }
+                        }
                     }
                 }
                 if is_active_tab {
@@ -2532,6 +2568,48 @@ impl BrowserApp {
                 }
                 if changed {
                     self.push_single_tab_updated(window_id, tab_id);
+                }
+            }
+            AppEvent::ZoomFactorChanged {
+                window_id,
+                tab_id,
+                zoom_percent,
+            } => {
+                let desired = self.settings.zoom_percent;
+                let (is_active, is_loading) = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| {
+                        let active = w.active_tab == Some(tab_id);
+                        let loading = w
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == tab_id)
+                            .map(|t| t.is_loading)
+                            .unwrap_or(false);
+                        (active, loading)
+                    })
+                    .unwrap_or((false, false));
+
+                if !is_active {
+                    return;
+                }
+
+                // WebView2 automatically resets ZoomFactor to 1.0 on cross-origin navigation;
+                // restore our active zoom level instead of overwriting user preference.
+                if is_loading && zoom_percent == 100 && desired != 100 {
+                    if let Some(win) = self.windows.get(&window_id) {
+                        if let Some(tab) = win.tabs.iter().find(|t| t.id == tab_id) {
+                            if let Some(wv) = &tab.webview {
+                                wv.set_zoom(desired);
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if zoom_percent != desired {
+                    self.apply_zoom_percent(window_id, zoom_percent, false);
                 }
             }
             AppEvent::DownloadUpdated { item } => {

@@ -240,6 +240,7 @@ pub struct ContentCallbacks {
     pub on_history_changed: Box<dyn Fn(bool, bool) + 'static>,
     pub on_audio_changed: Box<dyn Fn(bool) + 'static>,
     pub on_favicon_changed: Box<dyn Fn(Option<String>) + 'static>,
+    pub on_zoom_changed: Box<dyn Fn(u16) + 'static>,
     pub on_download_update: Box<dyn Fn(DownloadItem) + 'static>,
     pub on_shield_blocked: Box<dyn Fn(BlockKind) + 'static>,
     pub on_https_upgrade: Box<dyn Fn(String) + 'static>,
@@ -349,6 +350,7 @@ impl ChildWebView {
             .with_visible(visible)
             .with_focused(visible)
             .with_clipboard(true)
+            .with_hotkeys_zoom(true)
             .with_url(initial_url)
             .with_custom_protocol("brave-ntp".to_string(), move |_id, request| {
                 let uri = request.uri().to_string();
@@ -394,17 +396,18 @@ impl ChildWebView {
         let webview = builder.build_as_child(window)?;
         pool.capture_shared_env(&webview);
 
-        if zoom_percent != 100 {
-            let _ = webview.zoom((zoom_percent.clamp(50, 200) as f64) / 100.0);
-        }
-
         #[cfg(target_os = "windows")]
         {
             windows::set_default_background_color(&webview, backdrop_for_mode(is_private));
+            windows::configure_content_zoom_settings(&webview);
             windows::configure_z_order(&webview, ZOrder::Top);
             if !visible {
                 windows::set_memory_usage_low(&webview, true);
             }
+            if zoom_percent != 100 {
+                windows::set_zoom_factor(&webview, (zoom_percent.clamp(50, 200) as f64) / 100.0);
+            }
+            windows::attach_zoom_changed_hook(&webview, callbacks.on_zoom_changed);
             windows::attach_shields_hook(&webview, shields, callbacks.on_shield_blocked);
             windows::attach_download_hook(&webview, callbacks.on_download_update);
             windows::attach_content_state_hooks(
@@ -418,8 +421,12 @@ impl ChildWebView {
         }
         #[cfg(not(target_os = "windows"))]
         {
+            if zoom_percent != 100 {
+                let _ = webview.zoom((zoom_percent.clamp(50, 200) as f64) / 100.0);
+            }
             let _ = (
                 shields,
+                callbacks.on_zoom_changed,
                 callbacks.on_shield_blocked,
                 callbacks.on_download_update,
                 callbacks.on_source_changed,
@@ -457,7 +464,23 @@ impl ChildWebView {
 
     pub fn set_zoom(&self, zoom_percent: u16) {
         let factor = (zoom_percent.clamp(50, 200) as f64) / 100.0;
-        let _ = self.inner.zoom(factor);
+        #[cfg(target_os = "windows")]
+        windows::set_zoom_factor(&self.inner, factor);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = self.inner.zoom(factor);
+        }
+    }
+
+    pub fn zoom_factor(&self) -> f64 {
+        #[cfg(target_os = "windows")]
+        {
+            windows::zoom_factor(&self.inner)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            1.0
+        }
     }
 
     pub fn show_print_ui(&self) {

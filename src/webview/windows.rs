@@ -44,7 +44,7 @@ use webview2_com::{
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler,
+    WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -334,6 +334,65 @@ pub fn configure_chrome_settings(webview: &WebView) {
                 let _ = s6.SetIsSwipeNavigationEnabled(false);
             }
         }
+    }
+}
+
+/// Enable native WebView2 zoom controls (`Ctrl + Mouse Wheel`, pinch zoom, and
+/// `ICoreWebView2Controller::SetZoomFactor`) on **Content WebViews** only.
+/// (`wry` defaults `zoom_hotkeys_enabled` to `false`, which disables zoom controls!)
+pub fn configure_content_zoom_settings(webview: &WebView) {
+    let core = webview.webview();
+    unsafe {
+        if let Ok(settings) = core.Settings() {
+            let _ = settings.SetIsZoomControlEnabled(true);
+            if let Ok(s5) = settings.cast::<ICoreWebView2Settings5>() {
+                let _ = s5.SetIsPinchZoomEnabled(true);
+            }
+        }
+    }
+}
+
+/// Set `ICoreWebView2Controller::SetZoomFactor` directly on a Content WebView.
+pub fn set_zoom_factor(webview: &WebView, factor: f64) {
+    let clamped = factor.clamp(0.5, 2.0);
+    let controller = webview.controller();
+    unsafe {
+        let _ = controller.SetZoomFactor(clamped);
+    }
+}
+
+/// Read the current `ICoreWebView2Controller::ZoomFactor` (defaults to `1.0`).
+pub fn zoom_factor(webview: &WebView) -> f64 {
+    let controller = webview.controller();
+    let mut factor = 1.0_f64;
+    unsafe {
+        if controller.ZoomFactor(&mut factor).is_ok() {
+            return factor;
+        }
+    }
+    1.0
+}
+
+/// Observe native WebView2 zoom changes (e.g. `Ctrl + Mouse Wheel` or pinch zoom)
+/// via `ICoreWebView2Controller::add_ZoomFactorChanged`.
+pub fn attach_zoom_changed_hook<F>(webview: &WebView, on_zoom_changed: F)
+where
+    F: Fn(u16) + 'static,
+{
+    let controller = webview.controller();
+    unsafe {
+        let mut token: i64 = 0;
+        let handler = ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(ctrl) = sender.as_ref() {
+                let mut factor = 1.0_f64;
+                if ctrl.ZoomFactor(&mut factor).is_ok() {
+                    let pct = (factor * 100.0).round().clamp(50.0, 200.0) as u16;
+                    on_zoom_changed(pct);
+                }
+            }
+            Ok(())
+        }));
+        let _ = controller.add_ZoomFactorChanged(&handler, &mut token);
     }
 }
 

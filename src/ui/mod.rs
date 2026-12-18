@@ -275,4 +275,26 @@ mod tests {
             .expect("serialize downloads_list");
         assert!(dl_script.contains("\"downloads_list\""));
     }
+
+    #[test]
+    fn chrome_ui_contains_omnibox_zoom_pill_and_popover_bar() {
+        assert!(CHROME_HTML.contains("id=\"btn-omnibox-zoom\""));
+        assert!(CHROME_HTML.contains("id=\"omnibox-zoom-label\""));
+        assert!(CHROME_HTML.contains("id=\"zoom-bar\""));
+        assert!(CHROME_HTML.contains("id=\"btn-zoom-bar-out\""));
+        assert!(CHROME_HTML.contains("id=\"btn-zoom-bar-in\""));
+        assert!(CHROME_HTML.contains("id=\"btn-zoom-bar-reset\""));
+        assert!(CHROME_HTML.contains("id=\"ntp-shell\""));
+        assert!(CHROME_CSS.contains(".omnibox-zoom-pill"));
+        assert!(CHROME_CSS.contains(".zoom-bar"));
+        assert!(CHROME_CSS.contains("body.top-strip-bar-open .ntp-view"));
+        assert!(CHROME_JS.contains("openZoomBar"));
+        assert!(CHROME_JS.contains("closeZoomBar"));
+        assert!(CHROME_JS.contains("els.ntpShell.style.zoom"));
+
+        let zoom_script = ui_event_script(&UiEvent::ZoomChanged { zoom_percent: 180 })
+            .expect("serialize zoom_changed");
+        assert!(zoom_script.contains("\"zoom_changed\""));
+        assert!(zoom_script.contains("\"zoom_percent\":180"));
+    }
 }
