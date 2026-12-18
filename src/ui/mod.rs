@@ -277,6 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn chrome_ui_contains_smooth_transitions_and_loading_bar() {
+        assert!(CHROME_HTML.contains("id=\"nav-progress-bar\""));
+        assert!(CHROME_CSS.contains(".nav-progress.is-loading"));
+        assert!(CHROME_CSS.contains("top: 74px"));
+        assert!(CHROME_CSS.contains("@keyframes panelSlideOut"));
+        assert!(CHROME_CSS.contains("@keyframes barSlideOut"));
+        assert!(CHROME_CSS.contains("@keyframes tabExit"));
+        assert!(CHROME_CSS.contains(".ntp-view.is-leaving"));
+        assert!(CHROME_CSS.contains("scroll-behavior: smooth"));
+        assert!(CHROME_JS.contains("hideAnimated"));
+        assert!(CHROME_JS.contains("setNavProgress"));
+        assert!(CHROME_JS.contains("removeTabNode"));
+        assert_eq!(CHROME_TOP_HEIGHT, 76);
+        assert_eq!(SIDE_PANEL_WIDTH, 320);
+    }
+
+    #[test]
     fn chrome_ui_contains_omnibox_zoom_pill_and_popover_bar() {
         assert!(CHROME_HTML.contains("id=\"btn-omnibox-zoom\""));
         assert!(CHROME_HTML.contains("id=\"omnibox-zoom-label\""));

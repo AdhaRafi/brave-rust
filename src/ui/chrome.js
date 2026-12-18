@@ -101,6 +101,7 @@
 
   const els = {
     wallpaperCustomBg: $('wallpaper-custom-bg'),
+    navProgress: $('nav-progress-bar'),
     privatePill: $('private-pill'),
     tabStrip: $('tab-strip'),
     btnNewTab: $('btn-new-tab'),
@@ -298,6 +299,84 @@
       },
       { once: true }
     );
+  }
+
+  /* ==================== SMOOTH SHOW / HIDE + NAV PROGRESS ==================== */
+
+  const reduceMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const closingTimers = new WeakMap();
+  let navActive = false;
+  let navGraceUntil = 0;
+  let navTimer = null;
+
+  // Cancel a pending exit animation and show the element (fast re-open never glitches).
+  function showAnimated(el) {
+    const t = closingTimers.get(el);
+    if (t) {
+      clearTimeout(t);
+      closingTimers.delete(el);
+    }
+    el.classList.remove('is-closing');
+    el.hidden = false;
+  }
+
+  // Play the CSS exit animation (.is-closing), then set [hidden]. One-shot timer, no idle cost.
+  function hideAnimated(el, ms, done) {
+    if (el.hidden || closingTimers.has(el)) return;
+    el.classList.add('is-closing');
+    closingTimers.set(
+      el,
+      setTimeout(
+        () => {
+          closingTimers.delete(el);
+          el.classList.remove('is-closing');
+          el.hidden = true;
+          if (done) done();
+        },
+        reduceMotionQuery.matches ? 0 : ms
+      )
+    );
+  }
+
+  function hideNow(el) {
+    const t = closingTimers.get(el);
+    if (t) {
+      clearTimeout(t);
+      closingTimers.delete(el);
+    }
+    el.classList.remove('is-closing');
+    el.hidden = true;
+  }
+
+  // Orange loading bar: CSS transitions only, so nothing runs while idle.
+  function setNavProgress(loading) {
+    const bar = els.navProgress;
+    if (!bar || loading === navActive) return;
+    clearTimeout(navTimer);
+    navActive = loading;
+    if (loading) {
+      bar.className = 'nav-progress is-reset';
+      void bar.offsetWidth;
+      bar.className = 'nav-progress is-loading';
+    } else {
+      bar.className = 'nav-progress is-done';
+      els.ntpView.classList.remove('is-leaving');
+      navTimer = setTimeout(() => {
+        bar.className = 'nav-progress';
+      }, 460);
+    }
+  }
+
+  // Every user-initiated navigation: start the bar now and dim the NTP while the page loads.
+  function sendNavigate(input) {
+    sendIpc({ cmd: 'navigate', input });
+    setNavProgress(true);
+    if (state.ntpVisible) els.ntpView.classList.add('is-leaving');
+    navGraceUntil = performance.now() + 1200;
+    setTimeout(() => {
+      const tab = getActiveTab();
+      if (!(tab && tab.is_loading)) setNavProgress(false);
+    }, 1250);
   }
 
   function sendIpc(cmd) {
@@ -584,7 +663,7 @@
       tile.addEventListener('click', (e) => {
         e.preventDefault();
         if (isSafeHttpUrl(sc.url)) {
-          sendIpc({ cmd: 'navigate', input: sc.url });
+          sendNavigate(sc.url);
         }
       });
 
@@ -641,6 +720,7 @@
     if (shouldShow !== state.ntpVisible) {
       state.ntpVisible = shouldShow;
       els.ntpView.hidden = !shouldShow;
+      els.ntpView.classList.remove('is-leaving');
 
       if (shouldShow) {
         triggerAnimClass(els.ntpView, 'ntp-reveal');
@@ -847,13 +927,13 @@
   function openFindBar() {
     if (state.zoomBarOpen) {
       state.zoomBarOpen = false;
-      els.zoomBar.hidden = true;
+      hideNow(els.zoomBar);
       els.btnOmniboxZoom.classList.remove('active');
       els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
     }
     closeAutocomplete();
     state.findBarOpen = true;
-    els.findBar.hidden = false;
+    showAnimated(els.findBar);
     syncTopStripBarClass();
     emitTopStripHeight(40);
     els.findInput.focus();
@@ -863,7 +943,7 @@
   function closeFindBar() {
     if (!state.findBarOpen) return;
     state.findBarOpen = false;
-    els.findBar.hidden = true;
+    hideAnimated(els.findBar, 130);
     syncTopStripBarClass();
     emitTopStripHeight(state.zoomBarOpen ? 40 : 0);
     sendIpc({ cmd: 'stop_find_in_page' });
@@ -872,12 +952,12 @@
   function openZoomBar() {
     if (state.findBarOpen) {
       state.findBarOpen = false;
-      els.findBar.hidden = true;
+      hideNow(els.findBar);
       sendIpc({ cmd: 'stop_find_in_page' });
     }
     closeAutocomplete();
     state.zoomBarOpen = true;
-    els.zoomBar.hidden = false;
+    showAnimated(els.zoomBar);
     els.btnOmniboxZoom.classList.add('active');
     els.btnOmniboxZoom.setAttribute('aria-expanded', 'true');
     syncTopStripBarClass();
@@ -889,7 +969,7 @@
     zoomBarStepPending = false;
     if (!state.zoomBarOpen) return;
     state.zoomBarOpen = false;
-    els.zoomBar.hidden = true;
+    hideAnimated(els.zoomBar, 130);
     els.btnOmniboxZoom.classList.remove('active');
     els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
     syncTopStripBarClass();
@@ -1074,11 +1154,24 @@
     }
   }
 
+  // Collapse + fade a closed tab (CSS .tab-exit), then drop the node.
+  function removeTabNode(el) {
+    if (!hasInitialTabsRendered || reduceMotionQuery.matches) {
+      el.remove();
+      return;
+    }
+    el.classList.remove('tab-enter');
+    el.classList.add('tab-exit');
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+    setTimeout(() => el.remove(), 220);
+  }
+
   function renderTabs() {
     const aliveIds = new Set();
     let activeCount = 0;
     let suspendedCount = 0;
     let unloadedCount = 0;
+    let cursor = els.tabStrip.firstElementChild;
 
     for (let i = 0; i < state.tabs.length; i += 1) {
       const tab = state.tabs[i];
@@ -1099,15 +1192,18 @@
       }
       patchTabNode(node, tab, isActive);
 
-      const currentAtIdx = els.tabStrip.children[i];
-      if (currentAtIdx !== node.el) {
-        els.tabStrip.insertBefore(node.el, currentAtIdx || null);
+      // Skip tabs that are mid-collapse so live tabs never jump past them.
+      while (cursor && cursor.classList.contains('tab-exit')) cursor = cursor.nextElementSibling;
+      if (cursor === node.el) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        els.tabStrip.insertBefore(node.el, cursor);
       }
     }
 
     for (const [id, node] of tabNodes.entries()) {
       if (!aliveIds.has(id)) {
-        node.el.remove();
+        removeTabNode(node.el);
         tabNodes.delete(id);
       }
     }
@@ -1202,6 +1298,8 @@
     const loading = Boolean(tab && tab.is_loading);
     setHidden(els.iconReload, loading);
     setHidden(els.iconStop, !loading);
+    if (loading) navGraceUntil = 0;
+    if (loading || performance.now() >= navGraceUntil) setNavProgress(loading);
     els.btnReload.title = loading ? 'Stop loading (Esc)' : 'Reload (F5)';
     els.btnReload.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload');
 
@@ -1267,7 +1365,8 @@
     lastRenderedPanel = panel;
 
     document.body.classList.toggle('panel-open', isOpen);
-    els.sidePanel.hidden = !isOpen;
+    if (isOpen) showAnimated(els.sidePanel);
+    else hideAnimated(els.sidePanel, 150);
     if (isOpen && wasClosed) {
       triggerAnimClass(els.sidePanel, 'panel-slide-in');
     }
@@ -1284,13 +1383,16 @@
       btn.setAttribute('aria-pressed', String(active));
     }
 
-    els.viewMenu.hidden = panel !== 'menu';
-    els.viewShields.hidden = panel !== 'shields';
-    els.viewBookmarks.hidden = panel !== 'bookmarks';
-    els.viewHistory.hidden = panel !== 'history';
-    els.viewDownloads.hidden = panel !== 'downloads';
-    els.viewExtensions.hidden = panel !== 'extensions';
-    els.viewSettings.hidden = panel !== 'settings';
+    // Keep the current view visible while the panel slides out.
+    if (isOpen) {
+      els.viewMenu.hidden = panel !== 'menu';
+      els.viewShields.hidden = panel !== 'shields';
+      els.viewBookmarks.hidden = panel !== 'bookmarks';
+      els.viewHistory.hidden = panel !== 'history';
+      els.viewDownloads.hidden = panel !== 'downloads';
+      els.viewExtensions.hidden = panel !== 'extensions';
+      els.viewSettings.hidden = panel !== 'settings';
+    }
 
     const viewMap = {
       menu: els.viewMenu,
@@ -1402,7 +1504,7 @@
       });
 
       li.addEventListener('click', () => {
-        sendIpc({ cmd: 'navigate', input: bm.url });
+        sendNavigate(bm.url);
       });
       li.addEventListener('auxclick', (e) => {
         if (e.button === 1) {
@@ -1437,7 +1539,7 @@
       main.append(title, sub);
 
       li.addEventListener('click', () => {
-        sendIpc({ cmd: 'navigate', input: entry.url });
+        sendNavigate(entry.url);
       });
       li.addEventListener('auxclick', (e) => {
         if (e.button === 1) {
@@ -1643,8 +1745,11 @@
     state.autocomplete.open = false;
     state.autocomplete.suggestions = [];
     state.autocomplete.selectedIndex = -1;
-    els.autocompleteStrip.hidden = true;
-    els.autocompleteList.replaceChildren();
+    if (els.autocompleteStrip.hidden) {
+      els.autocompleteList.replaceChildren();
+    } else {
+      hideAnimated(els.autocompleteStrip, 130, () => els.autocompleteList.replaceChildren());
+    }
     els.omnibox.setAttribute('aria-expanded', 'false');
     emitTopStripHeight(state.findBarOpen || state.zoomBarOpen ? 40 : 0);
   }
@@ -1658,12 +1763,12 @@
 
     if (state.findBarOpen) {
       state.findBarOpen = false;
-      els.findBar.hidden = true;
+      hideNow(els.findBar);
       sendIpc({ cmd: 'stop_find_in_page' });
     }
     if (state.zoomBarOpen) {
       state.zoomBarOpen = false;
-      els.zoomBar.hidden = true;
+      hideNow(els.zoomBar);
       els.btnOmniboxZoom.classList.remove('active');
       els.btnOmniboxZoom.setAttribute('aria-expanded', 'false');
     }
@@ -1699,7 +1804,7 @@
         closeAutocomplete();
         els.omnibox.value = item.url;
         els.omnibox.blur();
-        sendIpc({ cmd: 'navigate', input: item.url });
+        sendNavigate(item.url);
       });
 
       frag.appendChild(li);
@@ -1707,7 +1812,7 @@
 
     const wasClosed = !state.autocomplete.open;
     els.autocompleteList.replaceChildren(frag);
-    els.autocompleteStrip.hidden = false;
+    showAnimated(els.autocompleteStrip);
     els.omnibox.setAttribute('aria-expanded', 'true');
     state.autocomplete.open = true;
     if (wasClosed) {
@@ -2012,7 +2117,7 @@
   for (const btn of els.railShortcuts) {
     btn.addEventListener('click', () => {
       const url = btn.dataset.url;
-      if (url) sendIpc({ cmd: 'navigate', input: url });
+      if (url) sendNavigate(url);
     });
     btn.addEventListener('auxclick', (e) => {
       if (e.button === 1 && btn.dataset.url) {
@@ -2234,7 +2339,7 @@
     const input = els.ntpSearchInput.value.trim();
     if (!input) return;
     els.ntpSearchInput.value = '';
-    sendIpc({ cmd: 'navigate', input });
+    sendNavigate(input);
   });
 
   els.btnNtpCustomize.addEventListener('click', () => {
@@ -2340,7 +2445,7 @@
       closeAutocomplete();
       if (chosen) {
         els.omnibox.blur();
-        sendIpc({ cmd: 'navigate', input: chosen });
+        sendNavigate(chosen);
       }
     }
   });

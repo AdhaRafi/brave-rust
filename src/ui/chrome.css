@@ -3018,6 +3018,114 @@ body.private-mode .ntp-modal-card {
   color: #fef3c7;
 }
 
+/* ==================== SMOOTH TRANSITIONS (no "jepret" snaps) ==================== */
+
+/* 2px Brave orange loading bar along the toolbar's bottom edge (transform/opacity only) */
+.nav-progress {
+  position: fixed;
+  top: 74px;
+  left: 0;
+  right: var(--sidebar-rail-width);
+  height: 2px;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0;
+  transform: scaleX(0);
+  transform-origin: left center;
+  background: linear-gradient(90deg, #ff5500, #ff7a1a, #fb542b);
+  box-shadow: 0 0 8px rgba(255, 85, 0, 0.55);
+  will-change: transform, opacity;
+}
+
+.nav-progress.is-reset {
+  opacity: 1;
+  transform: scaleX(0.08);
+}
+
+.nav-progress.is-loading {
+  opacity: 1;
+  transform: scaleX(0.82);
+  transition: transform 9s cubic-bezier(0.1, 0.7, 0.2, 1);
+}
+
+.nav-progress.is-done {
+  opacity: 0;
+  transform: scaleX(1);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease 90ms;
+}
+
+/* Exit animations: JS adds .is-closing, then sets [hidden] when finished */
+.side-panel.is-closing {
+  animation: panelSlideOut 150ms var(--ease-out-snappy) both;
+  pointer-events: none;
+}
+
+.find-bar.is-closing,
+.zoom-bar.is-closing,
+.autocomplete-strip.is-closing {
+  animation: barSlideOut 130ms var(--ease-out-snappy) both;
+  pointer-events: none;
+}
+
+@keyframes panelSlideOut {
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes barSlideOut {
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* Tab close: collapse + fade so neighbours glide into place */
+.tab.tab-exit {
+  animation: tabExit 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes tabExit {
+  to {
+    opacity: 0;
+    min-width: 0;
+    max-width: 0;
+    width: 0;
+    flex-basis: 0;
+    padding-inline: 0;
+    margin-inline: 0;
+    border-width: 0;
+  }
+}
+
+/* NTP dims while the page it navigates to loads */
+.ntp-view {
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.ntp-view.is-leaving {
+  opacity: 0.35;
+  transform: scale(0.992);
+  pointer-events: none;
+}
+
+.panel-body,
+.item-list,
+#bookmarks-list,
+#history-list,
+#downloads-list,
+#extensions-list,
+#tab-strip {
+  scroll-behavior: smooth;
+}
+
 /* Honor OS Reduced Motion Preference */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -3026,5 +3134,10 @@ body.private-mode .ntp-modal-card {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .nav-progress {
+    display: none;
   }
 }
