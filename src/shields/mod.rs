@@ -232,8 +232,9 @@ impl ShieldsEngine {
     ) -> BlockDecision {
         // Zero-alloc pre-filter BEFORE acquiring any lock: immediately bypass
         // internal schemes (`chrome-ui://`, `brave-ntp://`, `brave://`, `about:`,
-        // `data:`, `blob:`, `file://`, `javascript:`) and any non-HTTP(S) URL.
-        if !is_http_or_https(url) {
+        // `data:`, `blob:`, `file://`, `javascript:`), CORS preflight (`OPTIONS`)
+        // requests, and any non-HTTP(S) URL.
+        if method.eq_ignore_ascii_case("options") || !is_http_or_https(url) {
             return BlockDecision::allow();
         }
 
@@ -250,6 +251,14 @@ impl ShieldsEngine {
         }
 
         let effective_source = if source_url.is_empty() { url } else { source_url };
+
+        // Fast zero-alloc bypass for essential DRM/playback endpoints (e.g. Spotify
+        // Widevine license & audio CDN) so previously cached `adblock.dat` snapshots
+        // never break media playback while actual ads/trackers remain blocked.
+        if is_essential_media_playback_request(url, effective_source) {
+            return BlockDecision::allow();
+        }
+
         let Ok(request) = Request::new(url, effective_source, request_type, method) else {
             return BlockDecision::allow();
         };
@@ -478,6 +487,80 @@ pub fn is_http_or_https(url: &str) -> bool {
         || (trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case(b"http://"))
 }
 
+fn is_essential_media_playback_request(url: &str, source_url: &str) -> bool {
+    let Some(host) = extract_host_slice(url) else {
+        return false;
+    };
+    let is_spotify_source = extract_host_slice(source_url).is_some_and(|sh| {
+        sh.eq_ignore_ascii_case("open.spotify.com") || ends_with_ignore_ascii_case(sh, ".spotify.com")
+    });
+    if !is_spotify_source {
+        return false;
+    }
+
+    // Spotify audio & static asset CDNs (never ad/tracking hosts).
+    if host.eq_ignore_ascii_case("audio-ak-spotify-com.akamaized.net")
+        || (ends_with_ignore_ascii_case(host, ".akamaized.net")
+            && contains_ascii_ignore_case(host, "spotify"))
+        || ends_with_ignore_ascii_case(host, ".scdn.co")
+        || ends_with_ignore_ascii_case(host, ".spotifycdn.com")
+    {
+        return true;
+    }
+
+    // Spotify `spclient` Widevine DRM license & playback control endpoints.
+    if ends_with_ignore_ascii_case(host, ".spotify.com")
+        && contains_ascii_ignore_case(host, "spclient")
+    {
+        if let Some(path_start) = url
+            .find("://")
+            .and_then(|i| url[i + 3..].find('/').map(|p| i + 3 + p))
+        {
+            let path = &url[path_start..];
+            const ALLOWED_PREFIXES: &[&str] = &[
+                "/widevine-license/",
+                "/melody/",
+                "/storage-resolve/",
+                "/track-playback/",
+                "/connect-state/",
+                "/color-lyrics/",
+            ];
+            if ALLOWED_PREFIXES
+                .iter()
+                .any(|prefix| starts_with_ignore_ascii_case(path, prefix))
+            {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+#[inline]
+fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
+    s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+#[inline]
+fn ends_with_ignore_ascii_case(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
+#[inline]
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
 fn is_local_or_private_host(host: &str) -> bool {
     let clean = host
         .trim_start_matches('[')
@@ -675,6 +758,72 @@ mod tests {
                 .check_request("https://example.com/main.js", "https://example.com/", "script")
                 .blocked
         );
+    }
+
+    #[test]
+    fn allows_spotify_drm_playback_and_options_while_blocking_ads() {
+        // Test against both bundled rules AND a simulated legacy cached engine
+        // that aggressively blocks `spclient.wg.spotify.com` and `scdn.co`.
+        let bundled = ShieldsEngine::new_bundled();
+        let legacy_strict = ShieldsEngine::from_rules([
+            "||spclient.wg.spotify.com^",
+            "||gae2-spclient.spotify.com^",
+            "||scdn.co^",
+            "||spotifycdn.com^",
+            "||audio-ak-spotify-com.akamaized.net^",
+            "||adeventtracker.spotify.com^",
+            "||doubleclick.net^",
+        ]);
+        let page = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
+
+        let allowed_urls = [
+            "https://gae2-spclient.spotify.com/widevine-license/v1/audio/license",
+            "https://spclient.wg.spotify.com/widevine-license/v1/audio/license",
+            "https://spclient.wg.spotify.com/melody/v1/license_url?keysystem=com.widevine.alpha",
+            "https://spclient.wg.spotify.com/storage-resolve/v2/files/audio/interactive/11/abc",
+            "https://spclient.wg.spotify.com/track-playback/v1/devices",
+            "https://gae2-spclient.spotify.com/connect-state/v1/devices/hobs_123",
+            "https://spclient.wg.spotify.com/color-lyrics/v2/track/123",
+            "https://audio-ak-spotify-com.akamaized.net/audio/12345.mp4",
+            "https://audio4-fa.scdn.co/audio/12345.mp4",
+            "https://audio-gm-off.spotifycdn.com/audio/12345.mp4",
+        ];
+
+        for engine in [&bundled, &legacy_strict] {
+            for url in allowed_urls {
+                let decision = engine.check_request_with_method(url, page, "xmlhttprequest", "post");
+                assert!(
+                    !decision.blocked,
+                    "expected Spotify playback/DRM URL to be allowed: {url} -> {decision:?}"
+                );
+            }
+
+            // CORS preflight OPTIONS must NEVER be blocked even for blocked hosts.
+            let preflight = engine.check_request_with_method(
+                "https://adeventtracker.spotify.com/v1/event",
+                page,
+                "xmlhttprequest",
+                "OPTIONS",
+            );
+            assert!(!preflight.blocked, "OPTIONS preflight must never be blocked");
+
+            // Actual ads & trackers on Spotify remain blocked.
+            let ad_doubleclick = engine.check_request_with_method(
+                "https://ad.doubleclick.net/ddm/ad/spotify-banner",
+                page,
+                "image",
+                "get",
+            );
+            assert!(ad_doubleclick.blocked, "doubleclick ad must remain blocked");
+
+            let ad_tracker = engine.check_request_with_method(
+                "https://adeventtracker.spotify.com/v1/event",
+                page,
+                "xmlhttprequest",
+                "post",
+            );
+            assert!(ad_tracker.blocked, "adeventtracker must remain blocked");
+        }
     }
 
     #[test]

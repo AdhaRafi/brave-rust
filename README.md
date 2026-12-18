@@ -21,7 +21,7 @@
 [![Platform](https://img.shields.io/badge/Windows%2010%2F11-WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 [![Shields](https://img.shields.io/badge/Shields-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
 [![Binary Size](https://img.shields.io/badge/Release%20Exe-4.34%20MB-2ea44f)](#-benchmarks)
-[![Tests](https://img.shields.io/badge/Tests-49%2F49%20Passing-brightgreen)](#-benchmarks)
+[![Tests](https://img.shields.io/badge/Tests-52%2F52%20Passing-brightgreen)](#-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <br />
@@ -53,6 +53,18 @@ Download the latest release package from [**GitHub Releases**](https://github.co
    ```
 
 > **Requirements:** Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
+
+### Set as Default Browser (Windows, No Admin Required)
+Install `brave-rust.exe` to `%LOCALAPPDATA%\BraveRust`, add a Start Menu shortcut, register per-user `HKCU` `http`/`https`/`.html` handlers, and open **Windows Settings → Default Apps**:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install-default-browser.ps1
+```
+Then select **Brave Rust** and click **Set default**. External links clicked in other apps automatically open as new tabs in your running Brave Rust window.
+
+To uninstall the per-user registration and binary (preserving your `%LOCALAPPDATA%\brave-rust` profile unless `-RemoveData` is passed):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-default-browser.ps1
+```
 
 ---
 
@@ -120,7 +132,7 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 
 **Build & Quality Metrics:**
 - **Release Binary**: `4.34 MB` (`4,550,144` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
-- **Unit Tests**: `49 / 49` passing (`cargo test`).
+- **Unit Tests**: `52 / 52` passing (`cargo test`).
 - **Lint**: `0` warnings (`cargo clippy --all-targets -- -D warnings`).
 
 ---
@@ -165,10 +177,11 @@ flowchart LR
 brave-rust/
 ├── assets/brave-rust.svg        # Standalone exact Brave Lion vector logo
 ├── build.rs                     # Zero-dep 64/48/32/16px .ico generator + rc.exe linker hook
+├── scripts/                     # Per-user Windows default browser install & uninstall scripts
 ├── src/
 │   ├── main.rs / lib.rs         # Binary entry point & module exports
 │   ├── types.rs                 # Shared domain types, AppSettings, MemoryInfo, IpcCommand & UiEvent
-│   ├── config.rs                # CLI (--portable), data paths, omnibox parser, 4x-SSAA lion icon
+│   ├── config.rs                # CLI (--portable, startup URLs), data paths, omnibox parser, 4x-SSAA lion icon
 │   ├── storage.rs               # Bundled SQLite (WAL, cached queries, bookmarks, history, autocomplete)
 │   ├── memory_saver.rs          # Hybrid 60s Suspend / 5m & 4-tab LRU Unload + Force Unload policy
 │   ├── shields/                 # adblock-rust engine, offline starter rules, async SChannel updater
@@ -188,13 +201,13 @@ brave-rust/
 
 ### Commands
 ```powershell
-# Run all 49 unit tests
+# Run all 52 unit tests
 cargo test
 
 # Lint check (0 warnings)
 cargo clippy --all-targets -- -D warnings
 
-# Build optimized release binary (~4.10 MB)
+# Build optimized release binary (~4.38 MB)
 cargo build --release
 
 # Launch (standard %LOCALAPPDATA%\brave-rust profile)
@@ -202,6 +215,9 @@ cargo build --release
 
 # Launch in portable mode (stores DB, WebView2 profile & adblock.dat in .\data)
 .\target\release\brave-rust.exe --portable
+
+# Install per-user as an available Windows Default Browser (no Admin required)
+powershell -ExecutionPolicy Bypass -File .\scripts\install-default-browser.ps1
 ```
 
 ### Keyboard Shortcuts

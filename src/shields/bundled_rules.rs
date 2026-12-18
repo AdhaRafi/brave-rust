@@ -174,6 +174,18 @@ pub const BUNDLED_RULES: &str = r#"! Title: Brave-Rust Bundled Starter Shields L
 ||fpnpmcdn.net^
 ||iovation.com^
 ||threatmetrix.com^
+||adeventtracker.spotify.com^
+
+! === Spotify Web Player DRM & Playback Allowlist ===
+@@||*spclient*.spotify.com/widevine-license/$domain=open.spotify.com
+@@||*spclient*.spotify.com/melody/$domain=open.spotify.com
+@@||*spclient*.spotify.com/storage-resolve/$domain=open.spotify.com
+@@||*spclient*.spotify.com/track-playback/$domain=open.spotify.com
+@@||*spclient*.spotify.com/connect-state/$domain=open.spotify.com
+@@||*spclient*.spotify.com/color-lyrics/$domain=open.spotify.com
+@@||audio-ak-spotify-com.akamaized.net^$domain=open.spotify.com
+@@||*.scdn.co^$domain=open.spotify.com
+@@||*.spotifycdn.com^$domain=open.spotify.com
 
 ! === Common Ad/Tracking URL Patterns (third-party) ===
 /pagead/js/adsbygoogle.js$script

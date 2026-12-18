@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use url::{form_urlencoded, Url};
 
@@ -11,6 +11,7 @@ pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
 pub struct AppConfig {
     pub portable: bool,
     pub data_dir: PathBuf,
+    pub startup_urls: Vec<String>,
 }
 
 impl AppConfig {
@@ -19,19 +20,28 @@ impl AppConfig {
         Self::from_args_iter(std::env::args().skip(1))
     }
 
-    /// Parse CLI flags from an iterator (test-friendly).
+    /// Parse CLI flags and startup URLs from an iterator (test-friendly).
     pub fn from_args_iter<I, S>(args: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
         let mut portable = false;
+        let mut startup_urls = Vec::new();
         for arg in args {
-            if arg.as_ref() == "--portable" {
+            let value = arg.as_ref();
+            if value == "--portable" {
                 portable = true;
+            } else if value.starts_with('-') {
+                // Ignore other flags such as `--new-window` or unknown options.
+                continue;
+            } else if let Some(url) = parse_startup_url(value) {
+                startup_urls.push(url);
             }
         }
-        Self::with_portable(portable)
+        let mut cfg = Self::with_portable(portable);
+        cfg.startup_urls = startup_urls;
+        cfg
     }
 
     /// Build config for either portable (`./data`) or standard (`%LOCALAPPDATA%\brave-rust`) mode.
@@ -45,7 +55,11 @@ impl AppConfig {
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(APP_DIR_NAME)
         };
-        Self { portable, data_dir }
+        Self {
+            portable,
+            data_dir,
+            startup_urls: Vec::new(),
+        }
     }
 
     /// Ensure data, WebView2, and wallpapers directories exist on disk.
@@ -128,6 +142,62 @@ impl AppConfig {
         let (_ext, mime) = detect_wallpaper_format(&bytes)?;
         Some((mime, bytes))
     }
+}
+
+/// Parse a CLI positional argument into a navigable startup URL.
+/// Accepts `http://`, `https://`, `file://`, and existing local `.html`/`.htm` files.
+pub fn parse_startup_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let parsed = Url::parse(trimmed).ok()?;
+        if parsed.host_str().is_some() {
+            return Some(parsed.into());
+        }
+        return None;
+    }
+
+    if lower.starts_with("file://") {
+        let parsed = Url::parse(trimmed).ok()?;
+        return Some(parsed.into());
+    }
+
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if matches!(ext.as_deref(), Some("html" | "htm")) && path.is_file() {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().ok()?.join(path)
+        };
+        let canonical = std::fs::canonicalize(&abs).unwrap_or(abs);
+        let clean_path = strip_windows_verbatim_prefix(&canonical);
+        return Url::from_file_path(&clean_path).ok().map(String::from);
+    }
+
+    None
+}
+
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = path.to_str() {
+            if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{stripped}"));
+            }
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(stripped);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Validate a single filename segment (no path separators, no `..`, safe extension).
@@ -656,6 +726,52 @@ mod tests {
         let cfg = AppConfig::from_args_iter(std::iter::empty::<&str>());
         assert!(!cfg.portable);
         assert!(cfg.data_dir.ends_with(APP_DIR_NAME));
+        assert!(cfg.startup_urls.is_empty());
+    }
+
+    #[test]
+    fn cli_startup_urls_parse_flags_urls_and_local_html_files() {
+        let cfg = AppConfig::from_args_iter([
+            "--portable",
+            "--new-window",
+            "--unknown-flag=1",
+            "https://example.com",
+            "http://localhost:8080/test?q=1",
+            "not-a-url-or-file",
+        ]);
+        assert!(cfg.portable);
+        assert_eq!(
+            cfg.startup_urls,
+            vec![
+                "https://example.com/".to_string(),
+                "http://localhost:8080/test?q=1".to_string(),
+            ]
+        );
+
+        let bare = AppConfig::from_args_iter(["https://rust-lang.org/learn"]);
+        assert!(!bare.portable);
+        assert_eq!(
+            bare.startup_urls,
+            vec!["https://rust-lang.org/learn".to_string()]
+        );
+
+        let tmp_html = std::env::temp_dir().join(format!(
+            "brave_rust_cli_test_{}.html",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_html, "<!doctype html><title>Test</title>").unwrap();
+        let html_arg = tmp_html.to_string_lossy().into_owned();
+        let missing_html = std::env::temp_dir()
+            .join(format!("brave_rust_missing_{}.htm", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+
+        let local_cfg = AppConfig::from_args_iter([html_arg.as_str(), missing_html.as_str()]);
+        assert_eq!(local_cfg.startup_urls.len(), 1);
+        assert!(local_cfg.startup_urls[0].starts_with("file:///"));
+        assert!(local_cfg.startup_urls[0].ends_with(".html"));
+
+        let _ = std::fs::remove_file(&tmp_html);
     }
 
     #[test]
@@ -772,6 +888,7 @@ mod tests {
         let cfg = AppConfig {
             portable: true,
             data_dir: tmp_dir.clone(),
+            startup_urls: Vec::new(),
         };
         assert!(cfg.save_custom_wallpaper("PHN2Zz48L3N2Zz4=").is_err());
 

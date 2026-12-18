@@ -237,7 +237,7 @@ fn build_agent_config() -> ureq::config::Config {
 
     ureq::Agent::config_builder()
         .timeout_global(Some(FETCH_TIMEOUT))
-        .user_agent("brave-rust/0.1")
+        .user_agent("brave-rust/0.2")
         .tls_config(tls_config)
         .build()
 }

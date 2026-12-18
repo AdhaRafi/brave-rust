@@ -26,7 +26,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
     COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
+    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND,
+    COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
@@ -42,7 +44,8 @@ use webview2_com::{
     BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
     ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    PermissionRequestedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
+    ProfileGetBrowserExtensionsCompletedHandler,
     SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
@@ -78,10 +81,10 @@ use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, LoadImageW, SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
-    HWND_BOTTOM, HWND_TOP, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WM_SETICON,
-    WS_CLIPSIBLINGS,
+    GetWindowLongPtrW, IsIconic, LoadImageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWL_STYLE, HWND_BOTTOM, HWND_TOP, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LR_SHARED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SW_RESTORE, WM_SETICON, WS_CLIPSIBLINGS,
 };
 use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
@@ -226,6 +229,41 @@ pub fn update_window_corners(window: &Window, is_maximized: bool) {
             (&pref as *const DWM_WINDOW_CORNER_PREFERENCE).cast::<c_void>(),
             std::mem::size_of_val(&pref) as u32,
         );
+    }
+}
+
+/// Restore (if minimized) and bring an existing browser window to the foreground.
+pub fn bring_window_to_foreground(window: &Window) {
+    let hwnd = HWND(window.hwnd() as *mut c_void);
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+    window.set_focus();
+}
+
+/// Allow audio/media autoplay permissions when requested by WebView2 content
+/// (ensuring Spotify/YouTube track playback and continuous queueing are never
+/// silently blocked), while leaving camera/mic/location/notifications at
+/// WebView2's standard user-prompt defaults.
+pub fn attach_media_permission_hook(webview: &WebView) {
+    let core = webview.webview();
+    unsafe {
+        let mut token: i64 = 0;
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            if args.PermissionKind(&mut kind).is_ok() && kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY
+            {
+                let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            }
+            Ok(())
+        }));
+        let _ = core.add_PermissionRequested(&handler, &mut token);
     }
 }
 
@@ -1119,6 +1157,22 @@ where
                 return Ok(());
             }
 
+            let method = {
+                let mut pwstr = PWSTR::null();
+                if request.Method(&mut pwstr).is_ok() {
+                    take_pwstr(pwstr).to_ascii_lowercase()
+                } else {
+                    "get".to_string()
+                }
+            };
+
+            // Never intercept CORS preflight requests — returning a bare 204
+            // without Access-Control-Allow-Origin breaks XHR/fetch & DRM license
+            // flows (e.g. Spotify `spclient.wg.spotify.com` Widevine requests).
+            if method == "options" {
+                return Ok(());
+            }
+
             let source_url = sender
                 .as_ref()
                 .and_then(|wv| read_source_url(wv))
@@ -1128,15 +1182,6 @@ where
             let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
             let _ = args.ResourceContext(&mut ctx);
             let request_type = map_resource_context(ctx);
-
-            let method = {
-                let mut pwstr = PWSTR::null();
-                if request.Method(&mut pwstr).is_ok() {
-                    take_pwstr(pwstr).to_ascii_lowercase()
-                } else {
-                    "get".to_string()
-                }
-            };
 
             let decision =
                 shields.check_request_with_method(&uri, &source_url, request_type, &method);

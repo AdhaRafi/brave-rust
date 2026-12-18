@@ -3,10 +3,15 @@
 //! serving, real WebView2 + built-in extensions, downloads, everyday Brave
 //! controls, live process-tree RAM telemetry, and Hybrid Pintar Memory Saver.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
@@ -38,6 +43,9 @@ const MIN_WINDOW_WIDTH: f64 = 640.0;
 const MIN_WINDOW_HEIGHT: f64 = 420.0;
 const MAX_AUTOCOMPLETE_HEIGHT: u32 = 420;
 const MAX_DOWNLOADS_HISTORY: usize = 50;
+const INSTANCE_LOCK_FILE: &str = "instance.lock";
+const INSTANCE_IPC_TIMEOUT: Duration = Duration::from_millis(500);
+const INSTANCE_IPC_MAX_BYTES: u64 = 64 * 1024;
 
 /// Internal events routed through `tao::event_loop::EventLoopProxy<AppEvent>`.
 pub enum AppEvent {
@@ -114,6 +122,7 @@ pub enum AppEvent {
         window_id: WindowId,
         url: String,
     },
+    OpenExternalUrl(String),
     Shortcut {
         window_id: WindowId,
         shortcut: BrowserShortcut,
@@ -292,6 +301,7 @@ struct BrowserApp {
     downloads: Vec<DownloadItem>,
     unpacked_ext_paths: HashMap<String, String>,
     startup_extensions_restored: bool,
+    instance_guard: Option<SingleInstanceGuard>,
     next_window_id: u64,
     next_tab_id: u64,
 }
@@ -352,6 +362,7 @@ impl BrowserApp {
             downloads: Vec::new(),
             unpacked_ext_paths: HashMap::new(),
             startup_extensions_restored: false,
+            instance_guard: None,
             next_window_id: 1,
             next_tab_id: 1,
         })
@@ -977,6 +988,19 @@ impl BrowserApp {
         self.push_memory_info();
     }
 
+    fn cleanup_instance_lock(&mut self) {
+        self.instance_guard.take();
+    }
+
+    fn preferred_external_window(&self) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .find(|(_, w)| !w.is_private && w.is_focused)
+            .or_else(|| self.windows.iter().find(|(_, w)| !w.is_private))
+            .or_else(|| self.windows.iter().next())
+            .map(|(&id, _)| id)
+    }
+
     fn close_window(&mut self, window_id: WindowId, control_flow: &mut ControlFlow) {
         self.flush_pending_stats();
 
@@ -985,6 +1009,7 @@ impl BrowserApp {
             drop(win);
         }
         if self.windows.is_empty() {
+            self.cleanup_instance_lock();
             *control_flow = ControlFlow::Exit;
         } else {
             webview::trim_process_tree_memory();
@@ -2223,6 +2248,7 @@ impl BrowserApp {
             }
             IpcCommand::ExitApp => {
                 self.flush_pending_stats();
+                self.cleanup_instance_lock();
                 *control_flow = ControlFlow::Exit;
             }
             IpcCommand::ListDownloads => {
@@ -2685,6 +2711,16 @@ impl BrowserApp {
             AppEvent::OpenUrlInNewTab { window_id, url } => {
                 self.open_tab(window_id, Some(url), true);
             }
+            AppEvent::OpenExternalUrl(url) => {
+                if let Some(win_id) = self.preferred_external_window() {
+                    self.open_tab(win_id, Some(url), true);
+                    if let Some(win) = self.windows.get(&win_id) {
+                        webview::bring_window_to_foreground(&win.window);
+                    }
+                } else {
+                    let _ = self.create_window(target, false, Some(url));
+                }
+            }
             AppEvent::Shortcut {
                 window_id,
                 shortcut,
@@ -2703,12 +2739,29 @@ impl BrowserApp {
 
 /// Entry point launching the multi-window `tao` event loop.
 pub fn run(config: AppConfig) -> Result<(), String> {
+    // Fast single-instance URL forwarding: when invoked by the OS as the default
+    // browser (`brave-rust.exe "https://..."`), forward the URL(s) to the already
+    // running instance in this profile and exit cleanly without spawning WebView2.
+    if !config.startup_urls.is_empty()
+        && try_forward_to_existing_instance(&config.data_dir, &config.startup_urls)
+    {
+        return Ok(());
+    }
+
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let (flush_tx, flush_rx) = mpsc::channel::<()>();
 
+    let startup_urls = config.startup_urls.clone();
+    let data_dir = config.data_dir.clone();
     let mut app = BrowserApp::new(config, proxy.clone(), flush_tx)?;
-    app.create_window(&event_loop, false, None)?;
+    app.instance_guard = start_single_instance_listener(&data_dir, proxy.clone());
+
+    let first_url = startup_urls.first().cloned();
+    let first_win_id = app.create_window(&event_loop, false, first_url)?;
+    for extra_url in startup_urls.into_iter().skip(1) {
+        app.open_tab(first_win_id, Some(extra_url), true);
+    }
 
     let _ = std::thread::Builder::new()
         .name("brave-scheduler".to_string())
@@ -2815,10 +2868,188 @@ pub fn run(config: AppConfig) -> Result<(), String> {
             }
             Event::LoopDestroyed => {
                 app.flush_pending_stats();
+                app.cleanup_instance_lock();
             }
             _ => {}
         }
     });
+}
+
+/// Removes `<data_dir>/instance.lock` on shutdown if it still belongs to this instance.
+struct SingleInstanceGuard {
+    lock_path: PathBuf,
+    expected_content: String,
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if let Ok(current) = std::fs::read_to_string(&self.lock_path) {
+            if current.trim() == self.expected_content {
+                let _ = std::fs::remove_file(&self.lock_path);
+            }
+        }
+    }
+}
+
+fn generate_instance_token() -> String {
+    let now_nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u128(now_nanos);
+    h1.write_u32(pid);
+    let part1 = h1.finish();
+
+    let mut h2 = RandomState::new().build_hasher();
+    h2.write_u64(part1 ^ 0x9E37_79B9_7F4A_7C15);
+    h2.write_usize(&part1 as *const u64 as usize);
+    let part2 = h2.finish();
+
+    format!("{part1:016x}{part2:016x}")
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn read_instance_lock(data_dir: &Path) -> Option<(u16, String)> {
+    let raw = std::fs::read_to_string(data_dir.join(INSTANCE_LOCK_FILE)).ok()?;
+    let trimmed = raw.trim();
+    let (port_str, token) = trimmed.split_once(':')?;
+    let port: u16 = port_str.parse().ok()?;
+    if port == 0 || token.len() < 16 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((port, token.to_string()))
+}
+
+/// Attempt to forward startup URL(s) to an already-running instance for `data_dir`.
+/// Returns `true` only after the running instance verifies the session token and replies `OK`.
+fn try_forward_to_existing_instance(data_dir: &Path, urls: &[String]) -> bool {
+    if urls.is_empty() {
+        return false;
+    }
+    let Some((port, token)) = read_instance_lock(data_dir) else {
+        return false;
+    };
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(INSTANCE_IPC_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(INSTANCE_IPC_TIMEOUT));
+
+    let mut payload = format!("TOKEN {token}\n");
+    for url in urls {
+        let clean = url.trim();
+        if !clean.is_empty() && !clean.contains('\n') && !clean.contains('\r') {
+            payload.push_str("OPEN ");
+            payload.push_str(clean);
+            payload.push('\n');
+        }
+    }
+    payload.push_str("END\n");
+
+    if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
+        return false;
+    }
+
+    let mut reader = BufReader::new(stream.take(64));
+    let mut reply = String::new();
+    match reader.read_line(&mut reply) {
+        Ok(n) if n > 0 => reply.trim() == "OK",
+        _ => false,
+    }
+}
+
+fn start_single_instance_listener(
+    data_dir: &Path,
+    proxy: EventLoopProxy<AppEvent>,
+) -> Option<SingleInstanceGuard> {
+    start_single_instance_listener_with(data_dir, move |url| {
+        let _ = proxy.send_event(AppEvent::OpenExternalUrl(url));
+    })
+}
+
+fn start_single_instance_listener_with<F>(data_dir: &Path, on_url: F) -> Option<SingleInstanceGuard>
+where
+    F: Fn(String) + Send + 'static,
+{
+    let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let port = listener.local_addr().ok()?.port();
+    let token = generate_instance_token();
+    let content = format!("{port}:{token}");
+    let lock_path = data_dir.join(INSTANCE_LOCK_FILE);
+
+    if let Some(parent) = lock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&lock_path, &content).is_err() {
+        return None;
+    }
+
+    let expected_token = token;
+    let _ = std::thread::Builder::new()
+        .name("brave-instance-ipc".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(INSTANCE_IPC_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(INSTANCE_IPC_TIMEOUT));
+
+                let mut authed = false;
+                let mut urls = Vec::new();
+                {
+                    let reader = BufReader::new((&stream).take(INSTANCE_IPC_MAX_BYTES));
+                    for (idx, line_res) in reader.lines().enumerate() {
+                        let Ok(line) = line_res else {
+                            break;
+                        };
+                        if idx == 0 {
+                            let Some(presented) = line.strip_prefix("TOKEN ") else {
+                                break;
+                            };
+                            if !constant_time_eq(presented.as_bytes(), expected_token.as_bytes()) {
+                                break;
+                            }
+                            authed = true;
+                        } else if line == "END" {
+                            break;
+                        } else if let Some(raw_url) = line.strip_prefix("OPEN ") {
+                            if let Some(valid) = config::parse_startup_url(raw_url) {
+                                urls.push(valid);
+                            }
+                        }
+                    }
+                }
+
+                if authed {
+                    for url in urls {
+                        on_url(url);
+                    }
+                    let _ = stream.write_all(b"OK\n");
+                    let _ = stream.flush();
+                }
+            }
+        });
+
+    Some(SingleInstanceGuard {
+        lock_path,
+        expected_content: content,
+    })
 }
 
 fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShortcut> {
@@ -2968,5 +3199,64 @@ mod tests {
             Some("http://localhost:3000/favicon.ico".to_string())
         );
         assert_eq!(fallback_favicon_url("brave://newtab"), None);
+    }
+
+    #[test]
+    fn single_instance_forwarding_and_token_validation() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "brave_rust_single_instance_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let lock_path = tmp_dir.join(INSTANCE_LOCK_FILE);
+        let _ = std::fs::remove_file(&lock_path);
+
+        let (tx, rx) = mpsc::channel::<String>();
+        let guard = start_single_instance_listener_with(&tmp_dir, move |url| {
+            let _ = tx.send(url);
+        })
+        .expect("listener should start");
+        assert!(lock_path.exists(), "instance.lock must be created");
+
+        // 1. Valid forwarding with matching token succeeds and delivers URLs.
+        let forwarded = try_forward_to_existing_instance(
+            &tmp_dir,
+            &[
+                "https://open.spotify.com/".to_string(),
+                "https://example.com/docs".to_string(),
+            ],
+        );
+        assert!(forwarded, "valid token forwarding should succeed");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).as_deref(),
+            Ok("https://open.spotify.com/")
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).as_deref(),
+            Ok("https://example.com/docs")
+        );
+
+        // 2. Wrong token is rejected without forwarding.
+        let (port, _token) = read_instance_lock(&tmp_dir).expect("lock readable");
+        let mut bad_client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let _ = bad_client.set_read_timeout(Some(Duration::from_millis(300)));
+        let _ = bad_client.write_all(b"TOKEN 00000000000000000000000000000000\nOPEN https://evil.example/\nEND\n");
+        let _ = bad_client.flush();
+        let mut reply = String::new();
+        let _ = BufReader::new(bad_client).read_line(&mut reply);
+        assert_ne!(reply.trim(), "OK", "wrong token must not receive OK");
+        assert!(rx.try_recv().is_err(), "wrong token must not forward URL");
+
+        // 3. Dropping guard cleans up instance.lock.
+        drop(guard);
+        assert!(!lock_path.exists(), "instance.lock must be cleaned up on drop");
+
+        // 4. Stale/missing lock returns false cleanly.
+        assert!(!try_forward_to_existing_instance(
+            &tmp_dir,
+            &["https://example.com/".to_string()]
+        ));
+
+        let _ = std::fs::remove_dir(&tmp_dir);
     }
 }

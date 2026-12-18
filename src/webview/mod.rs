@@ -37,17 +37,18 @@ pub const TRANSPARENT_BACKDROP_RGBA: (u8, u8, u8, u8) = (0, 0, 0, 0);
 /// Aggressive low-RAM & low-CPU Chromium/WebView2 flags shared identically across
 /// the single `ICoreWebView2Environment`:
 /// - Keeps native Win32 occlusion active (stops occluded/background painting!)
+/// - Keeps Chromium Component Updater + background networking active so Edge
+///   WebView2 downloads and activates Widevine CDM for DRM playback (Spotify, etc.)
 /// - Enables `IntensiveWakeUpThrottling` so background tabs throttle JS timers
 /// - Keeps `msSmartScreenProtection` enabled for phishing/malware protection
 /// - Disables BFCache, spare renderer, prerender, MediaRouter, Edge bloat/telemetry
 /// - Caps renderer processes (`--renderer-process-limit=2`) + reuses per-site (`--process-per-site`)
 /// - Optimizes V8 heap/JIT footprint (`--js-flags=--optimize-for-size`)
-/// - Caps disk/media caches (20 MB / 10 MB) and disables GPU shader disk cache
+/// - Caps disk cache (20 MB) and disables GPU shader disk cache while leaving MSE
+///   media buffers unconstrained for smooth DRM audio/video streaming
 #[cfg(target_os = "windows")]
 const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
-    "--disable-background-networking ",
     "--disable-breakpad ",
-    "--disable-component-update ",
     "--disable-domain-reliability ",
     "--disable-sync ",
     "--metrics-recording-only ",
@@ -57,7 +58,6 @@ const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
     "--process-per-site ",
     "--js-flags=--optimize-for-size ",
     "--disk-cache-size=20971520 ",
-    "--media-cache-size=10485760 ",
     "--enable-features=IntensiveWakeUpThrottling ",
     "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
@@ -119,6 +119,17 @@ pub fn update_window_corners(window: &Window, is_maximized: bool) {
     windows::update_window_corners(window, is_maximized);
     #[cfg(not(target_os = "windows"))]
     let _ = (window, is_maximized);
+}
+
+/// Restore (if minimized) and bring an existing browser window to the foreground.
+pub fn bring_window_to_foreground(window: &Window) {
+    #[cfg(target_os = "windows")]
+    windows::bring_window_to_foreground(window);
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.set_minimized(false);
+        window.set_focus();
+    }
 }
 
 /// Open a native OS folder picker for selecting an unpacked Chrome/Brave extension directory.
@@ -408,6 +419,7 @@ impl ChildWebView {
                 windows::set_zoom_factor(&webview, (zoom_percent.clamp(50, 200) as f64) / 100.0);
             }
             windows::attach_zoom_changed_hook(&webview, callbacks.on_zoom_changed);
+            windows::attach_media_permission_hook(&webview);
             windows::attach_shields_hook(&webview, shields, callbacks.on_shield_blocked);
             windows::attach_download_hook(&webview, callbacks.on_download_update);
             windows::attach_content_state_hooks(
