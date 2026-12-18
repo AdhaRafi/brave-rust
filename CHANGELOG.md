@@ -2,6 +2,23 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.2.0] - 2026-12-18
+
+### Added
+- **Authentic Brave Desktop Refresh + Liquid Glass UI**: 21st.dev-style glassmorphism, floating Brave Refresh pill tabs, and a toggleable `42px` Brave Sidebar Rail.
+- **Google-default search** with an interactive Google / Brave / DuckDuckGo switcher in the Omnibox and New Tab Page.
+- **Custom & preset wallpapers** with a dimmer and Liquid / Subtle / Solid glass styles.
+- **Real WebView2 MV3 extension support** plus 4 built-in power-up extensions.
+- **Downloads Manager** and **Find-in-Page** (`Ctrl+F`).
+- **Working page zoom**: WebView2 `SetZoomFactor`, `Ctrl+Scroll` sync, Omnibox zoom pill, and Reset bar.
+- **Real website favicons** in tabs; Task Manager icon and `VersionInfo` metadata.
+- **Fluid motion**: smooth exit animations for the side panel, zoom/find bars, and autocomplete; tab-close collapse; NTP fade on navigation; and a 2px Brave-orange loading bar (compositor-only, zero idle cost).
+
+### Changed
+- Idle CPU optimized to `<0.1%` (no polling timers; CSS-driven transitions).
+- Security hardening: SmartScreen-friendly metadata, Chrome UI origin checks, and stricter IPC validation.
+- Unit tests grew to `49/49`.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

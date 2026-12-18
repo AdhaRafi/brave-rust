@@ -34,8 +34,8 @@ fn main() {
         r#"1 ICON "{ico_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -48,11 +48,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "AdhaRafi"
             VALUE "FileDescription", "Brave Rust"
-            VALUE "FileVersion", "0.1.0.0"
+            VALUE "FileVersion", "0.2.0.0"
             VALUE "InternalName", "brave-rust"
             VALUE "OriginalFilename", "brave-rust.exe"
             VALUE "ProductName", "Brave Rust"
-            VALUE "ProductVersion", "0.1.0.0"
+            VALUE "ProductVersion", "0.2.0.0"
         END
     END
     BLOCK "VarFileInfo"

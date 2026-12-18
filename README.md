@@ -21,7 +21,7 @@
 [![Platform](https://img.shields.io/badge/Windows%2010%2F11-WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 [![Shields](https://img.shields.io/badge/Shields-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
 [![Binary Size](https://img.shields.io/badge/Release%20Exe-4.34%20MB-2ea44f)](#-benchmarks)
-[![Tests](https://img.shields.io/badge/Tests-47%2F47%20Passing-brightgreen)](#-benchmarks)
+[![Tests](https://img.shields.io/badge/Tests-49%2F49%20Passing-brightgreen)](#-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <br />
@@ -40,11 +40,11 @@
 ### Prebuilt Windows Binary (Recommended)
 Download the latest release package from [**GitHub Releases**](https://github.com/AdhaRafi/brave-rust/releases/latest):
 
-1. Download `brave-rust-v0.1.0-windows-x86_64.zip` and `brave-rust-v0.1.0-windows-x86_64.zip.sha256`.
+1. Download `brave-rust-v0.2.0-windows-x86_64.zip` and `brave-rust-v0.2.0-windows-x86_64.zip.sha256`.
 2. *(Optional)* Verify the SHA-256 checksum in PowerShell:
    ```powershell
-   $expected = (Get-Content .\brave-rust-v0.1.0-windows-x86_64.zip.sha256).Split()[0].ToUpper()
-   $actual = (Get-FileHash .\brave-rust-v0.1.0-windows-x86_64.zip -Algorithm SHA256).Hash
+   $expected = (Get-Content .\brave-rust-v0.2.0-windows-x86_64.zip.sha256).Split()[0].ToUpper()
+   $actual = (Get-FileHash .\brave-rust-v0.2.0-windows-x86_64.zip -Algorithm SHA256).Hash
    if ($actual -eq $expected) { "SHA-256 OK: $actual" } else { "MISMATCH!" }
    ```
 3. Extract and launch `brave-rust.exe` (uses `%LOCALAPPDATA%\brave-rust` by default), or launch in **Portable Mode** to keep all data in `.\data`:
@@ -120,7 +120,7 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 
 **Build & Quality Metrics:**
 - **Release Binary**: `4.34 MB` (`4,550,144` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
-- **Unit Tests**: `47 / 47` passing (`cargo test`).
+- **Unit Tests**: `49 / 49` passing (`cargo test`).
 - **Lint**: `0` warnings (`cargo clippy --all-targets -- -D warnings`).
 
 ---
@@ -188,7 +188,7 @@ brave-rust/
 
 ### Commands
 ```powershell
-# Run all 40 unit tests
+# Run all 49 unit tests
 cargo test
 
 # Lint check (0 warnings)
