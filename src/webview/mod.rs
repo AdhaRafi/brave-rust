@@ -3,8 +3,9 @@
 //! All Windows-specific WebView2 COM logic (Shields `WebResourceRequested`,
 //! `TrySuspend`/`Resume`, `IsDocumentPlayingAudio`, HWND z-order, DWM polish,
 //! Chrome WebView hardening, process-tree RAM telemetry, working-set trim,
-//! EcoQoS, and accelerator hooks) lives in [`windows`] so future macOS/Linux
-//! ports stay clean.
+//! EcoQoS, real Chromium Manifest V3 extensions, downloads, print UI, browsing
+//! data clearing, folder picker, and accelerator hooks) lives in [`windows`] so
+//! future macOS/Linux ports stay clean.
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -23,7 +24,7 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 use wry::{Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::shields::{self, BlockKind, ShieldsEngine};
-use crate::types::{ShieldStats, CHROME_UI_ORIGIN, NEWTAB_URL};
+use crate::types::{DownloadItem, ExtensionInfo, ShieldStats, CHROME_UI_ORIGIN, NEWTAB_URL};
 use crate::ui::{self, NEWTAB_PROTOCOL_ORIGIN};
 
 /// Authentic Brave Dark surface (`#17171f`) for Normal content WebViews (strictly opaque).
@@ -37,6 +38,7 @@ pub const TRANSPARENT_BACKDROP_RGBA: (u8, u8, u8, u8) = (0, 0, 0, 0);
 /// the single `ICoreWebView2Environment`:
 /// - Keeps native Win32 occlusion active (stops occluded/background painting!)
 /// - Enables `IntensiveWakeUpThrottling` so background tabs throttle JS timers
+/// - Keeps `msSmartScreenProtection` enabled for phishing/malware protection
 /// - Disables BFCache, spare renderer, prerender, MediaRouter, Edge bloat/telemetry
 /// - Caps renderer processes (`--renderer-process-limit=2`) + reuses per-site (`--process-per-site`)
 /// - Optimizes V8 heap/JIT footprint (`--js-flags=--optimize-for-size`)
@@ -60,6 +62,17 @@ const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
     "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
 
+/// Metadata for a real Chromium extension registered inside WebView2.
+#[derive(Debug, Clone)]
+pub struct WebViewExtension {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+/// Loader callback used by the `chrome-ui` custom protocol to serve `/wallpaper`.
+pub type WallpaperLoader = Arc<dyn Fn() -> Option<(&'static str, Vec<u8>)> + Send + Sync + 'static>;
+
 /// Browser-level keyboard shortcuts intercepted from WebView2 controllers or `tao`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserShortcut {
@@ -73,6 +86,15 @@ pub enum BrowserShortcut {
     Reload,
     GoBack,
     GoForward,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleFullscreen,
+    Print,
+    FindInPage,
+    ToggleDownloads,
+    OpenDevTools,
+    OpenClearBrowsingData,
 }
 
 /// Deterministic child HWND stacking order for sibling WebViews.
@@ -82,8 +104,8 @@ pub enum ZOrder {
     Top,
 }
 
-/// Apply OS-native frameless window polish (Windows 11 dark mode, rounded corners,
-/// hairline border). No-op on non-Windows platforms.
+/// Apply OS-native frameless window polish (Windows 11 dark mode, Acrylic glass,
+/// rounded corners, hairline border, embedded EXE icons).
 pub fn apply_window_polish(window: &Window, is_private: bool) {
     #[cfg(target_os = "windows")]
     windows::apply_window_polish(window, is_private);
@@ -97,6 +119,27 @@ pub fn update_window_corners(window: &Window, is_maximized: bool) {
     windows::update_window_corners(window, is_maximized);
     #[cfg(not(target_os = "windows"))]
     let _ = (window, is_maximized);
+}
+
+/// Open a native OS folder picker for selecting an unpacked Chrome/Brave extension directory.
+pub fn pick_extension_folder(owner: &Window) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::pick_extension_folder(owner)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = owner;
+        None
+    }
+}
+
+/// Reveal a downloaded file in the OS file manager (`explorer.exe /select,<path>` on Windows).
+pub fn open_download_folder(path: &str) {
+    #[cfg(target_os = "windows")]
+    windows::open_download_folder(path);
+    #[cfg(not(target_os = "windows"))]
+    let _ = path;
 }
 
 /// Sample `(process_count, total_working_set_mb, total_private_mb)` for this
@@ -118,7 +161,7 @@ pub fn trim_process_tree_memory() {
     windows::trim_process_tree_memory();
 }
 
-/// Toggle OS power/EcoQoS throttling for the host process when unfocused.
+/// Toggle OS power/EcoQoS throttling for the browser process tree when unfocused.
 pub fn set_process_eco_qos(enabled: bool) {
     #[cfg(target_os = "windows")]
     windows::set_process_eco_qos(enabled);
@@ -136,7 +179,8 @@ fn backdrop_for_mode(is_private: bool) -> (u8, u8, u8, u8) {
 }
 
 /// Single shared WebView context + `ICoreWebView2Environment` pool for all
-/// Chrome UI, Normal, and InPrivate WebViews (guarantees one process tree).
+/// Chrome UI, Normal, and InPrivate WebViews (guarantees one process tree with
+/// browser extensions enabled).
 pub struct WebViewProfilePool {
     normal_context: WebContext,
     #[cfg(target_os = "windows")]
@@ -165,6 +209,7 @@ impl WebViewProfilePool {
         {
             builder = builder
                 .with_theme(Theme::Dark)
+                .with_browser_extensions_enabled(true)
                 .with_additional_browser_args(LIGHTWEIGHT_BROWSER_ARGS);
             if let Some(env) = &self.shared_env {
                 builder = builder.with_environment(env.clone());
@@ -195,6 +240,7 @@ pub struct ContentCallbacks {
     pub on_history_changed: Box<dyn Fn(bool, bool) + 'static>,
     pub on_audio_changed: Box<dyn Fn(bool) + 'static>,
     pub on_favicon_changed: Box<dyn Fn(Option<String>) + 'static>,
+    pub on_download_update: Box<dyn Fn(DownloadItem) + 'static>,
     pub on_shield_blocked: Box<dyn Fn(BlockKind) + 'static>,
     pub on_https_upgrade: Box<dyn Fn(String) + 'static>,
     pub on_new_tab_requested: Box<dyn Fn(String) + 'static>,
@@ -213,6 +259,7 @@ impl ChildWebView {
         pool: &mut WebViewProfilePool,
         is_private: bool,
         bounds: Rect,
+        wallpaper_loader: WallpaperLoader,
         on_ipc: FIpc,
         on_shortcut: FShortcut,
     ) -> wry::Result<Self>
@@ -228,8 +275,14 @@ impl ChildWebView {
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
             .with_url(CHROME_UI_ORIGIN)
-            .with_custom_protocol("chrome-ui".to_string(), |_id, request| {
+            .with_custom_protocol("chrome-ui".to_string(), move |_id, request| {
                 let uri = request.uri().to_string();
+                if is_wallpaper_route(&uri) {
+                    return match wallpaper_loader() {
+                        Some((mime, bytes)) => build_asset_response(mime, Cow::Owned(bytes)),
+                        None => build_not_found_response(),
+                    };
+                }
                 match ui::resolve_chrome_asset(&uri) {
                     Some(asset) => build_asset_response(asset.mime, asset.bytes),
                     None => build_not_found_response(),
@@ -267,7 +320,7 @@ impl ChildWebView {
     }
 
     /// Build a tab Content child WebView with Brave Shields, HTTPS auto-upgrade,
-    /// embedded `brave-ntp` protocol, Memory Saver hooks, and keyboard shortcuts.
+    /// embedded `brave-ntp` protocol, downloads, Memory Saver hooks, and keyboard shortcuts.
     #[allow(clippy::too_many_arguments)]
     pub fn create_content(
         window: &Window,
@@ -276,6 +329,7 @@ impl ChildWebView {
         initial_logical_url: &str,
         bounds: Rect,
         visible: bool,
+        zoom_percent: u16,
         shields: ShieldsEngine,
         https_upgrade_enabled: Arc<AtomicBool>,
         shared_stats: Arc<RwLock<ShieldStats>>,
@@ -340,6 +394,10 @@ impl ChildWebView {
         let webview = builder.build_as_child(window)?;
         pool.capture_shared_env(&webview);
 
+        if zoom_percent != 100 {
+            let _ = webview.zoom((zoom_percent.clamp(50, 200) as f64) / 100.0);
+        }
+
         #[cfg(target_os = "windows")]
         {
             windows::set_default_background_color(&webview, backdrop_for_mode(is_private));
@@ -348,6 +406,7 @@ impl ChildWebView {
                 windows::set_memory_usage_low(&webview, true);
             }
             windows::attach_shields_hook(&webview, shields, callbacks.on_shield_blocked);
+            windows::attach_download_hook(&webview, callbacks.on_download_update);
             windows::attach_content_state_hooks(
                 &webview,
                 move |raw_url| (callbacks.on_source_changed)(display_url(&raw_url)),
@@ -362,6 +421,7 @@ impl ChildWebView {
             let _ = (
                 shields,
                 callbacks.on_shield_blocked,
+                callbacks.on_download_update,
                 callbacks.on_source_changed,
                 callbacks.on_history_changed,
                 callbacks.on_audio_changed,
@@ -393,6 +453,126 @@ impl ChildWebView {
         windows::set_memory_usage_low(&self.inner, low);
         #[cfg(not(target_os = "windows"))]
         let _ = low;
+    }
+
+    pub fn set_zoom(&self, zoom_percent: u16) {
+        let factor = (zoom_percent.clamp(50, 200) as f64) / 100.0;
+        let _ = self.inner.zoom(factor);
+    }
+
+    pub fn show_print_ui(&self) {
+        #[cfg(target_os = "windows")]
+        windows::show_print_ui(&self.inner);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = self.inner.evaluate_script("window.print();");
+        }
+    }
+
+    pub fn open_devtools(&self) {
+        #[cfg(target_os = "windows")]
+        windows::open_devtools(&self.inner);
+    }
+
+    pub fn clear_browsing_data<F>(
+        &self,
+        clear_history: bool,
+        clear_cache: bool,
+        clear_cookies: bool,
+        on_done: F,
+    ) where
+        F: FnOnce(Result<(), String>) + 'static,
+    {
+        #[cfg(target_os = "windows")]
+        windows::clear_browsing_data(
+            &self.inner,
+            clear_history,
+            clear_cache,
+            clear_cookies,
+            on_done,
+        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (clear_history, clear_cache, clear_cookies);
+            on_done(Ok(()));
+        }
+    }
+
+    pub fn supports_browser_extensions(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            windows::supports_browser_extensions(&self.inner)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    }
+
+    pub fn add_browser_extension<F>(&self, folder_path: &str, on_done: F)
+    where
+        F: FnOnce(Result<WebViewExtension, String>) + 'static,
+    {
+        #[cfg(target_os = "windows")]
+        windows::add_browser_extension(&self.inner, folder_path, move |res| {
+            on_done(res.map(|r| WebViewExtension {
+                id: r.id,
+                name: r.name,
+                enabled: r.enabled,
+            }));
+        });
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = folder_path;
+            on_done(Err("Browser extensions require Windows WebView2".to_string()));
+        }
+    }
+
+    pub fn get_browser_extensions<F>(&self, on_done: F)
+    where
+        F: FnOnce(Result<Vec<WebViewExtension>, String>) + 'static,
+    {
+        #[cfg(target_os = "windows")]
+        windows::get_browser_extensions(&self.inner, move |res| {
+            on_done(res.map(|items| {
+                items
+                    .into_iter()
+                    .map(|r| WebViewExtension {
+                        id: r.id,
+                        name: r.name,
+                        enabled: r.enabled,
+                    })
+                    .collect()
+            }));
+        });
+        #[cfg(not(target_os = "windows"))]
+        on_done(Ok(Vec::new()));
+    }
+
+    pub fn set_browser_extension_enabled<F>(&self, ext_id: &str, enabled: bool, on_done: F)
+    where
+        F: FnOnce(Result<(), String>) + 'static,
+    {
+        #[cfg(target_os = "windows")]
+        windows::set_browser_extension_enabled(&self.inner, ext_id, enabled, on_done);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (ext_id, enabled);
+            on_done(Err("Browser extensions require Windows WebView2".to_string()));
+        }
+    }
+
+    pub fn remove_browser_extension<F>(&self, ext_id: &str, on_done: F)
+    where
+        F: FnOnce(Result<(), String>) + 'static,
+    {
+        #[cfg(target_os = "windows")]
+        windows::remove_browser_extension(&self.inner, ext_id, on_done);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = ext_id;
+            on_done(Err("Browser extensions require Windows WebView2".to_string()));
+        }
     }
 
     pub fn focus(&self) -> wry::Result<()> {
@@ -484,6 +664,150 @@ impl ChildWebView {
     }
 }
 
+/// Built-in zero-RAM Power-Up Extensions metadata catalog.
+pub fn builtin_extensions_catalog(enabled_ids: &[String]) -> Vec<ExtensionInfo> {
+    const BUILTINS: &[(&str, &str, &str, &str)] = &[
+        (
+            "cookie-blocker",
+            "Cookie Banner Blocker",
+            "1.0",
+            "Hides intrusive GDPR & cookie consent overlays automatically.",
+        ),
+        (
+            "dark-reader",
+            "Auto Dark Mode",
+            "1.0",
+            "Applies a clean smart dark theme to bright websites while preserving media.",
+        ),
+        (
+            "yt-enhancer",
+            "YouTube Ad & Sponsor Skipper",
+            "1.0",
+            "Auto-clicks Skip Ad buttons and fast-forwards ad slots on YouTube.",
+        ),
+        (
+            "allow-copy",
+            "Force Right-Click & Copy",
+            "1.0",
+            "Restores text selection, copy, and context menus on restricted pages.",
+        ),
+    ];
+
+    BUILTINS
+        .iter()
+        .map(|&(id, name, version, desc)| ExtensionInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            version: version.to_string(),
+            description: desc.to_string(),
+            enabled: enabled_ids.iter().any(|e| e == id),
+            is_builtin: true,
+            path: None,
+        })
+        .collect()
+}
+
+/// Returns `true` if `id` is one of the 4 built-in Power-Up Extension IDs.
+pub fn is_builtin_extension_id(id: &str) -> bool {
+    matches!(
+        id,
+        "cookie-blocker" | "dark-reader" | "yt-enhancer" | "allow-copy"
+    )
+}
+
+/// Build an idempotent JS snippet applying (or cleanly removing) all 4 Built-in
+/// Power-Up Extensions on a live external HTTP(S) Content WebView.
+pub fn builtin_extensions_sync_script(enabled_ids: &[String], page_url: &str) -> String {
+    let has = |id: &str| enabled_ids.iter().any(|e| e == id);
+    let cookie_on = has("cookie-blocker");
+    let dark_on = has("dark-reader");
+    let yt_on = has("yt-enhancer") && is_youtube_url(page_url);
+    let copy_on = has("allow-copy");
+
+    format!(
+        r#"(() => {{
+  const setStyle = (id, css) => {{
+    let el = document.getElementById(id);
+    if (!css) {{ if (el) el.remove(); return; }}
+    if (!el) {{
+      el = document.createElement('style');
+      el.id = id;
+      (document.head || document.documentElement).appendChild(el);
+    }}
+    if (el.textContent !== css) el.textContent = css;
+  }};
+
+  // 1. Cookie Banner Blocker
+  setStyle('__brave_rust_ext_cookie', {cookie_css});
+
+  // 2. Auto Dark Mode (skips already-dark pages & counter-inverts media)
+  (() => {{
+    const on = {dark_on};
+    if (!on) {{ setStyle('__brave_rust_ext_dark', ''); return; }}
+    const cs = getComputedStyle(document.documentElement);
+    const bodyCs = document.body ? getComputedStyle(document.body) : null;
+    const bg = (bodyCs && bodyCs.backgroundColor && bodyCs.backgroundColor !== 'rgba(0, 0, 0, 0)')
+      ? bodyCs.backgroundColor : cs.backgroundColor;
+    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(bg || '');
+    const luma = m ? (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) : 255;
+    const alreadyDark = (cs.colorScheme || '').includes('dark') || luma < 110;
+    setStyle('__brave_rust_ext_dark', alreadyDark ? '' :
+      'html{{filter:invert(0.92) hue-rotate(180deg) !important;background:#111 !important;}}' +
+      'img,video,picture,canvas,svg,iframe{{filter:invert(1) hue-rotate(180deg) !important;}}'
+    );
+  }})();
+
+  // 3. YouTube Ad & Sponsor Skipper
+  (() => {{
+    if (window.__braveRustYtTimer) {{ clearInterval(window.__braveRustYtTimer); window.__braveRustYtTimer = null; }}
+    if (!{yt_on}) return;
+    const tick = () => {{
+      const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+      if (skip) skip.click();
+      const player = document.querySelector('.html5-video-player.ad-showing');
+      const vid = player && player.querySelector('video');
+      if (vid && isFinite(vid.duration) && vid.duration > 0) {{
+        vid.muted = true;
+        vid.currentTime = vid.duration;
+      }}
+    }};
+    tick();
+    window.__braveRustYtTimer = setInterval(tick, 600);
+  }})();
+
+  // 4. Force Right-Click & Copy
+  (() => {{
+    setStyle('__brave_rust_ext_copy', {copy_on} ? '*{{user-select:text !important;-webkit-user-select:text !important;}}' : '');
+    if ({copy_on} && !window.__braveRustAllowCopy) {{
+      window.__braveRustAllowCopy = true;
+      for (const ev of ['contextmenu', 'copy', 'cut', 'selectstart']) {{
+        window.addEventListener(ev, (e) => e.stopPropagation(), true);
+      }}
+    }}
+  }})();
+}})();"#,
+        cookie_css = if cookie_on {
+            "'#onetrust-banner-sdk,#onetrust-consent-sdk,.cc-window,.cc-banner,[id*=\"cookie-banner\"],[class*=\"cookie-banner\"],[id*=\"cookie-consent\"],[class*=\"cookie-consent\"],[aria-label*=\"cookie\" i][role=\"dialog\"]{display:none !important;visibility:hidden !important;pointer-events:none !important;}'"
+        } else {
+            "''"
+        },
+        dark_on = dark_on,
+        yt_on = yt_on,
+        copy_on = copy_on,
+    )
+}
+
+fn is_youtube_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    host.eq_ignore_ascii_case("youtube.com")
+        || host.to_ascii_lowercase().ends_with(".youtube.com")
+}
+
 /// Build a logical-pixel `wry::Rect` (automatically scaled to physical pixels by `wry`).
 pub fn make_logical_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     Rect {
@@ -503,9 +827,6 @@ fn resolve_builder_url(logical_url: &str) -> String {
 }
 
 /// URL passed to `WebView::load_url` on an already-created WebView.
-/// On Windows, `wry::WebView::load_url` calls `ICoreWebView2::Navigate` directly
-/// without applying the custom protocol workaround, so `brave://newtab` maps to
-/// `http://brave-ntp.newtab/index.html`.
 pub fn resolve_nav_url(logical_url: &str) -> String {
     let trimmed = logical_url.trim();
     if is_newtab_url(trimmed) || trimmed.is_empty() {
@@ -536,6 +857,23 @@ pub fn display_url(raw_url: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+/// Returns `true` when a `chrome-ui` request targets the custom wallpaper route (`/wallpaper`).
+pub fn is_wallpaper_route(uri: &str) -> bool {
+    let without_query = uri.split(['?', '#']).next().unwrap_or(uri);
+    let path = if let Some(idx) = without_query.find("://") {
+        let after = &without_query[idx + 3..];
+        match after.find('/') {
+            Some(slash) => &after[slash..],
+            None => "/",
+        }
+    } else {
+        without_query
+    };
+    let clean = path.trim_start_matches('/');
+    let clean = clean.strip_prefix("app/").unwrap_or(clean);
+    clean == "wallpaper"
 }
 
 /// Strictly validates that `url` belongs to the embedded Chrome UI origin
@@ -639,6 +977,10 @@ mod tests {
         assert!(is_internal_or_chrome_url("about:blank"));
         assert!(!is_internal_or_chrome_url("https://example.com"));
 
+        assert!(is_wallpaper_route("chrome-ui://app/wallpaper?v=123"));
+        assert!(is_wallpaper_route("http://chrome-ui.app/wallpaper"));
+        assert!(!is_wallpaper_route("chrome-ui://app/index.html"));
+
         #[cfg(target_os = "windows")]
         assert_eq!(
             resolve_nav_url("brave://newtab"),
@@ -676,6 +1018,21 @@ mod tests {
     fn backdrop_colors_match_brave_themes() {
         assert_eq!(backdrop_for_mode(false), (0x17, 0x17, 0x1F, 255));
         assert_eq!(backdrop_for_mode(true), (0x24, 0x16, 0x39, 255));
+    }
+
+    #[test]
+    fn builtin_extensions_catalog_and_scripts_work() {
+        let enabled = vec!["cookie-blocker".to_string(), "yt-enhancer".to_string()];
+        let catalog = builtin_extensions_catalog(&enabled);
+        assert_eq!(catalog.len(), 4);
+        assert!(catalog.iter().find(|e| e.id == "cookie-blocker").unwrap().enabled);
+        assert!(!catalog.iter().find(|e| e.id == "dark-reader").unwrap().enabled);
+        assert!(is_builtin_extension_id("allow-copy"));
+        assert!(!is_builtin_extension_id("some-unpacked-id"));
+
+        let script = builtin_extensions_sync_script(&enabled, "https://www.youtube.com/watch?v=1");
+        assert!(script.contains("__brave_rust_ext_cookie"));
+        assert!(script.contains("__braveRustYtTimer"));
     }
 
     #[test]

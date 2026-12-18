@@ -15,16 +15,23 @@
 
   const ENGINE_CYCLE = ['google', 'brave', 'duck_duck_go'];
 
+  const WALLPAPER_PRESETS = ['aurora', 'sunset', 'midnight', 'emerald', 'sakura', 'minimal', 'custom'];
+  const GLASS_STYLES = ['liquid', 'subtle', 'solid'];
+  const MAX_WALLPAPER_UPLOAD_BYTES = 8 * 1024 * 1024;
+
   const state = {
     windowId: null,
     isPrivate: false,
     isMaximized: false,
+    isFullscreen: false,
     isPortable: false,
     dataDir: '',
     tabs: [],
     activeTabId: null,
     isCurrentBookmarked: false,
     sidePanel: 'none',
+    settingsTab: 'appearance',
+    customWallpaperUrl: null,
     stats: {
       total_blocked: 0,
       ads_blocked: 0,
@@ -40,11 +47,23 @@
       suspend_after_secs: 60,
       unload_after_secs: 300,
       max_loaded_tabs: 4,
+      wallpaper_preset: 'aurora',
+      custom_wallpaper_file: null,
+      wallpaper_dim: 30,
+      sidebar_visible: true,
+      glass_style: 'liquid',
+      zoom_percent: 100,
+      enabled_builtin_extensions: ['cookie-blocker'],
     },
     bookmarks: [],
     history: [],
+    downloads: [],
+    extensions: [],
+    webviewExtensionsSupported: false,
+    extensionsError: null,
     ntpShortcuts: [],
     ntpVisible: false,
+    findBarOpen: false,
     autocomplete: {
       query: '',
       suggestions: [],
@@ -53,6 +72,7 @@
       lastHeightPx: 0,
     },
     clearHistoryArmed: false,
+    deleteDataArmed: false,
   };
 
   // DOM node cache for zero-rebuild tab diffing
@@ -69,12 +89,16 @@
   let acDebounceTimer = null;
   let historyDebounceTimer = null;
   let clearConfirmTimer = null;
+  let deleteDataTimer = null;
   let freeRamFeedbackTimer = null;
   let ntpClockTimer = null;
+  let wpStatusTimer = null;
+  let browsingDataStatusTimer = null;
 
   const $ = (id) => document.getElementById(id);
 
   const els = {
+    wallpaperCustomBg: $('wallpaper-custom-bg'),
     privatePill: $('private-pill'),
     tabStrip: $('tab-strip'),
     btnNewTab: $('btn-new-tab'),
@@ -101,11 +125,16 @@
     panelToggles: Array.from(document.querySelectorAll('.panel-toggle')),
     railPanelToggles: Array.from(document.querySelectorAll('.rail-panel-toggle')),
     railBtnEco: $('rail-btn-eco'),
-    railBtnPrivate: $('rail-btn-private'),
     railBtnNewTab: $('rail-btn-newtab'),
     railShortcuts: Array.from(document.querySelectorAll('.rail-shortcut')),
     autocompleteStrip: $('autocomplete-strip'),
     autocompleteList: $('autocomplete-list'),
+    // Find-in-page bar
+    findBar: $('find-bar'),
+    findInput: $('find-input'),
+    btnFindPrev: $('btn-find-prev'),
+    btnFindNext: $('btn-find-next'),
+    btnFindClose: $('btn-find-close'),
     // Integrated Zero-WebView NTP
     ntpView: $('ntp-view'),
     ntpBlocked: $('ntp-blocked'),
@@ -124,15 +153,39 @@
     ntpScName: $('ntp-sc-name'),
     ntpScUrl: $('ntp-sc-url'),
     ntpScCancel: $('ntp-sc-cancel'),
-    // Side panel
+    // Side panel & views
     sidePanel: $('side-panel'),
     panelIcon: $('panel-icon'),
     panelTitle: $('panel-title'),
     btnPanelClose: $('btn-panel-close'),
+    viewMenu: $('view-menu'),
     viewShields: $('view-shields'),
     viewBookmarks: $('view-bookmarks'),
     viewHistory: $('view-history'),
+    viewDownloads: $('view-downloads'),
+    viewExtensions: $('view-extensions'),
     viewSettings: $('view-settings'),
+    // Brave Menu controls
+    menuNewTab: $('menu-new-tab'),
+    menuNewWindow: $('menu-new-window'),
+    menuNewPrivate: $('menu-new-private'),
+    menuSidebarOn: $('menu-sidebar-on'),
+    menuSidebarOff: $('menu-sidebar-off'),
+    menuHistory: $('menu-history'),
+    menuBookmarks: $('menu-bookmarks'),
+    menuDownloads: $('menu-downloads'),
+    menuExtensions: $('menu-extensions'),
+    menuDeleteData: $('menu-delete-data'),
+    menuZoomOut: $('menu-zoom-out'),
+    menuZoomReset: $('menu-zoom-reset'),
+    menuZoomIn: $('menu-zoom-in'),
+    menuFullscreen: $('menu-fullscreen'),
+    menuPrint: $('menu-print'),
+    menuFind: $('menu-find'),
+    menuDevtools: $('menu-devtools'),
+    menuSettings: $('menu-settings'),
+    menuExit: $('menu-exit'),
+    // Shields
     shieldsHeroCard: $('shields-hero-card'),
     shieldsDomain: $('shields-domain'),
     btnShieldsToggle: $('btn-shields-toggle'),
@@ -145,6 +198,7 @@
     statHttpsUpgrades: $('stat-https-upgrades'),
     statAdsBlocked: $('stat-ads-blocked'),
     statTrackersBlocked: $('stat-trackers-blocked'),
+    // Bookmarks & History
     bookmarkAddTitle: $('bookmark-add-title'),
     btnBookmarkAdd: $('btn-bookmark-add'),
     bookmarkFilter: $('bookmark-filter'),
@@ -155,12 +209,42 @@
     btnHistoryClear: $('btn-history-clear'),
     historyList: $('history-list'),
     historyEmpty: $('history-empty'),
+    // Downloads
+    downloadsList: $('downloads-list'),
+    downloadsEmpty: $('downloads-empty'),
+    // Extensions
+    extMv3Badge: $('ext-mv3-badge'),
+    btnLoadUnpacked: $('btn-load-unpacked'),
+    extErrorBanner: $('ext-error-banner'),
+    extUnpackedHeading: $('ext-unpacked-heading'),
+    extUnpackedList: $('ext-unpacked-list'),
+    extBuiltinList: $('ext-builtin-list'),
+    // Categorized Settings
+    settingsTabBtns: Array.from(document.querySelectorAll('.settings-tab-btn')),
+    stabAppearance: $('stab-appearance'),
+    stabSearch: $('stab-search'),
+    stabPrivacy: $('stab-privacy'),
+    stabMemory: $('stab-memory'),
+    wpSwatches: Array.from(document.querySelectorAll('.wp-swatch')),
+    wpFileInput: $('wp-file-input'),
+    btnWpUpload: $('btn-wp-upload'),
+    btnWpReset: $('btn-wp-reset'),
+    wpStatusMsg: $('wp-status-msg'),
+    settingWpDim: $('setting-wp-dim'),
+    settingWpDimVal: $('setting-wp-dim-val'),
+    glassStyleBtns: Array.from(document.querySelectorAll('.glass-style-btn')),
+    settingSidebarToggle: $('setting-sidebar-toggle'),
     settingSearchEngine: $('setting-search-engine'),
     customSearchWrap: $('custom-search-wrap'),
     settingCustomSearch: $('setting-custom-search'),
     btnSaveCustomSearch: $('btn-save-custom-search'),
     settingShieldsDefault: $('setting-shields-default'),
     settingHttpsUpgrade: $('setting-https-upgrade'),
+    chkClearHistory: $('chk-clear-history'),
+    chkClearCache: $('chk-clear-cache'),
+    chkClearCookies: $('chk-clear-cookies'),
+    btnDeleteBrowsingData: $('btn-delete-browsing-data'),
+    browsingDataStatus: $('browsing-data-status'),
     settingMemorySaver: $('setting-memory-saver'),
     settingMemoryDesc: $('setting-memory-desc'),
     memWorkingSet: $('mem-working-set'),
@@ -300,7 +384,10 @@
     clock: '<svg class="icon icon-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>',
     bookmarkPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
     historyPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15.5 14"/></svg>',
-    settingsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
+    downloadsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    extensionsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a2.2 2.2 0 1 0-4.4 0H6.5A1.5 1.5 0 0 0 5 7.8v3.5a2.2 2.2 0 1 1 0 4.4v2.8A1.5 1.5 0 0 0 6.5 20h3.8a2.2 2.2 0 1 0 4.4 0h3.8a1.5 1.5 0 0 0 1.5-1.5v-3.8a2.2 2.2 0 1 0 0-4.4V7.8a1.5 1.5 0 0 0-1.5-1.5h-3.8z"/></svg>',
+    menuPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
+    settingsPanel: '<svg class="icon icon-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   };
 
   // Real crisp brand SVG icons for NTP Top Sites (zero 2-letter colored boxes)
@@ -592,6 +679,137 @@
       if (els.railBtnEco) els.railBtnEco.classList.remove('freed');
       setTextIfChanged(els.btnFreeRamLabel, 'Free RAM Now');
     }, 1400);
+  }
+
+  /* ==================== WALLPAPER, GLASS, SIDEBAR, ZOOM ==================== */
+
+  function formatBytes(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${b} B`;
+  }
+
+  const SAFE_WALLPAPER_URL_RE = /^(?:\/wallpaper(?:\?[a-zA-Z0-9._=&%-]*)?|(?:chrome-ui:\/\/app|https?:\/\/chrome-ui\.localhost)\/wallpaper(?:\?[a-zA-Z0-9._=&%-]*)?)$/;
+
+  function isSafeWallpaperUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || /["'()\\\r\n]/.test(trimmed)) return false;
+    return SAFE_WALLPAPER_URL_RE.test(trimmed);
+  }
+
+  function showWpStatus(msg, durationMs) {
+    if (!els.wpStatusMsg) return;
+    if (wpStatusTimer) {
+      clearTimeout(wpStatusTimer);
+      wpStatusTimer = null;
+    }
+    if (!msg) {
+      els.wpStatusMsg.hidden = true;
+      return;
+    }
+    els.wpStatusMsg.hidden = false;
+    setTextIfChanged(els.wpStatusMsg, msg);
+    if (durationMs > 0) {
+      wpStatusTimer = setTimeout(() => {
+        els.wpStatusMsg.hidden = true;
+        wpStatusTimer = null;
+      }, durationMs);
+    }
+  }
+
+  function applyAppearance() {
+    const s = state.settings;
+    const preset = WALLPAPER_PRESETS.includes(s.wallpaper_preset) ? s.wallpaper_preset : 'aurora';
+    const glass = GLASS_STYLES.includes(s.glass_style) ? s.glass_style : 'liquid';
+    const dim = Math.max(0, Math.min(80, Number(s.wallpaper_dim ?? 30)));
+    const sidebarVisible = s.sidebar_visible !== false;
+
+    for (const p of WALLPAPER_PRESETS) {
+      document.body.classList.toggle(`wp-${p}`, p === preset);
+    }
+    for (const g of GLASS_STYLES) {
+      document.body.classList.toggle(`glass-${g}`, g === glass);
+    }
+    document.body.classList.toggle('sidebar-hidden', !sidebarVisible);
+    document.documentElement.style.setProperty('--wp-dim', (dim / 100).toFixed(2));
+
+    // Custom photo wallpaper (strictly allowlisted to local chrome-ui /wallpaper route)
+    const candidateUrl =
+      state.customWallpaperUrl ||
+      (s.custom_wallpaper_file ? `/wallpaper?f=${encodeURIComponent(s.custom_wallpaper_file)}` : '');
+    const showCustom = !state.isPrivate && preset === 'custom' && isSafeWallpaperUrl(candidateUrl);
+    if (showCustom) {
+      els.wallpaperCustomBg.style.backgroundImage = `url("${candidateUrl.trim()}")`;
+      els.wallpaperCustomBg.hidden = false;
+    } else {
+      els.wallpaperCustomBg.hidden = true;
+      els.wallpaperCustomBg.style.backgroundImage = '';
+    }
+
+    // Sync Sidebar segmented buttons & Settings Appearance controls
+    if (els.menuSidebarOn && els.menuSidebarOff) {
+      els.menuSidebarOn.classList.toggle('active', sidebarVisible);
+      els.menuSidebarOff.classList.toggle('active', !sidebarVisible);
+    }
+    if (els.settingSidebarToggle) {
+      els.settingSidebarToggle.setAttribute('aria-checked', String(sidebarVisible));
+    }
+    if (els.settingWpDim && document.activeElement !== els.settingWpDim) {
+      els.settingWpDim.value = String(dim);
+    }
+    setTextIfChanged(els.settingWpDimVal, `${dim}%`);
+
+    for (const btn of els.wpSwatches) {
+      btn.classList.toggle('active', btn.dataset.preset === preset);
+    }
+    for (const btn of els.glassStyleBtns) {
+      btn.classList.toggle('active', btn.dataset.glass === glass);
+    }
+
+    renderZoomUi();
+  }
+
+  function renderZoomUi() {
+    const pct = Math.max(50, Math.min(200, Number(state.settings.zoom_percent) || 100));
+    setTextIfChanged(els.menuZoomReset, `${pct}%`);
+    if (els.menuFullscreen) {
+      els.menuFullscreen.classList.toggle('active', Boolean(state.isFullscreen));
+    }
+  }
+
+  function setSettingsTab(tabName) {
+    state.settingsTab = tabName;
+    for (const btn of els.settingsTabBtns) {
+      const active = btn.dataset.stab === tabName;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    els.stabAppearance.hidden = tabName !== 'appearance';
+    els.stabSearch.hidden = tabName !== 'search';
+    els.stabPrivacy.hidden = tabName !== 'privacy';
+    els.stabMemory.hidden = tabName !== 'memory';
+  }
+
+  /* ==================== FIND IN PAGE BAR (40px) ==================== */
+
+  function openFindBar() {
+    closeAutocomplete();
+    state.findBarOpen = true;
+    els.findBar.hidden = false;
+    emitTopStripHeight(40);
+    els.findInput.focus();
+    els.findInput.select();
+  }
+
+  function closeFindBar() {
+    if (!state.findBarOpen) return;
+    state.findBarOpen = false;
+    els.findBar.hidden = true;
+    emitTopStripHeight(0);
+    sendIpc({ cmd: 'stop_find_in_page' });
   }
 
   /* ==================== CHROME RENDERING (IN-PLACE PATCHING) ==================== */
@@ -982,15 +1200,21 @@
       btn.setAttribute('aria-pressed', String(active));
     }
 
+    els.viewMenu.hidden = panel !== 'menu';
     els.viewShields.hidden = panel !== 'shields';
     els.viewBookmarks.hidden = panel !== 'bookmarks';
     els.viewHistory.hidden = panel !== 'history';
+    els.viewDownloads.hidden = panel !== 'downloads';
+    els.viewExtensions.hidden = panel !== 'extensions';
     els.viewSettings.hidden = panel !== 'settings';
 
     const viewMap = {
+      menu: els.viewMenu,
       shields: els.viewShields,
       bookmarks: els.viewBookmarks,
       history: els.viewHistory,
+      downloads: els.viewDownloads,
+      extensions: els.viewExtensions,
       settings: els.viewSettings,
     };
     if (isOpen && panelChanged && viewMap[panel]) {
@@ -998,9 +1222,12 @@
     }
 
     const meta = {
+      menu: { title: 'Brave Menu', icon: SVGS.menuPanel },
       shields: { title: 'Brave Shields', icon: SVGS.lion },
       bookmarks: { title: 'Bookmarks', icon: SVGS.bookmarkPanel },
       history: { title: 'History', icon: SVGS.historyPanel },
+      downloads: { title: 'Downloads', icon: SVGS.downloadsPanel },
+      extensions: { title: 'Extensions', icon: SVGS.extensionsPanel },
       settings: { title: 'Settings', icon: SVGS.settingsPanel },
     }[panel];
 
@@ -1009,9 +1236,12 @@
       els.panelIcon.replaceChildren(createSvg(meta.icon));
     }
 
+    if (panel === 'menu') renderZoomUi();
     if (panel === 'shields') renderShieldsPanel();
     if (panel === 'bookmarks') renderBookmarksPanel();
     if (panel === 'history') renderHistoryPanel();
+    if (panel === 'downloads') renderDownloadsPanel();
+    if (panel === 'extensions') renderExtensionsPanel();
     if (panel === 'settings') renderSettingsPanel();
   }
 
@@ -1140,7 +1370,144 @@
     els.historyEmpty.hidden = state.history.length > 0;
   }
 
+  function renderDownloadsPanel() {
+    const frag = document.createDocumentFragment();
+    for (const dl of state.downloads) {
+      const li = document.createElement('li');
+      li.className = 'dl-card';
+
+      const top = document.createElement('div');
+      top.className = 'dl-top';
+      const name = document.createElement('div');
+      name.className = 'dl-name';
+      name.textContent = dl.filename || 'Download';
+      name.title = dl.save_path || dl.filename || '';
+
+      const pill = document.createElement('span');
+      const st = (dl.state || 'in_progress').toLowerCase();
+      pill.className = `status-pill ${st === 'completed' ? 'pill-active' : st === 'interrupted' ? 'pill-warn' : ''}`;
+      pill.textContent = st === 'completed' ? 'Done' : st === 'interrupted' ? 'Stopped' : 'Downloading';
+      top.append(name, pill);
+
+      const meta = document.createElement('div');
+      meta.className = 'dl-meta';
+      meta.textContent =
+        dl.total_bytes > 0
+          ? `${formatBytes(dl.received_bytes)} / ${formatBytes(dl.total_bytes)}`
+          : formatBytes(dl.received_bytes);
+
+      li.append(top, meta);
+
+      if (st !== 'completed' && dl.total_bytes > 0) {
+        const track = document.createElement('div');
+        track.className = 'dl-progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'dl-progress-fill';
+        const pct = Math.min(100, Math.round((dl.received_bytes / dl.total_bytes) * 100));
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        li.appendChild(track);
+      }
+
+      if (dl.save_path) {
+        const actions = document.createElement('div');
+        actions.className = 'dl-actions';
+        const showBtn = document.createElement('button');
+        showBtn.type = 'button';
+        showBtn.className = 'btn-link';
+        showBtn.textContent = 'Show in folder';
+        showBtn.addEventListener('click', () => {
+          sendIpc({ cmd: 'open_download_folder', path: dl.save_path });
+        });
+        actions.appendChild(showBtn);
+        li.appendChild(actions);
+      }
+
+      frag.appendChild(li);
+    }
+
+    els.downloadsList.replaceChildren(frag);
+    els.downloadsEmpty.hidden = state.downloads.length > 0;
+  }
+
+  function renderExtensionsPanel() {
+    setTextIfChanged(els.extMv3Badge, state.webviewExtensionsSupported ? 'MV3 Ready' : 'Built-in Only');
+    els.extMv3Badge.className = `status-pill ${state.webviewExtensionsSupported ? 'pill-active' : 'pill-warn'}`;
+
+    if (state.extensionsError) {
+      els.extErrorBanner.hidden = false;
+      setTextIfChanged(els.extErrorBanner, state.extensionsError);
+    } else {
+      els.extErrorBanner.hidden = true;
+    }
+
+    const unpacked = state.extensions.filter((e) => !e.is_builtin);
+    const builtins = state.extensions.filter((e) => e.is_builtin);
+
+    els.extUnpackedHeading.hidden = unpacked.length === 0;
+
+    function buildExtCard(ext) {
+      const li = document.createElement('li');
+      li.className = 'ext-card';
+
+      const top = document.createElement('div');
+      top.className = 'ext-top';
+
+      const info = document.createElement('div');
+      info.className = 'list-item-main';
+      const title = document.createElement('div');
+      title.className = 'ext-name';
+      title.textContent = ext.version ? `${ext.name} v${ext.version}` : ext.name;
+      const desc = document.createElement('div');
+      desc.className = 'ext-desc';
+      desc.textContent = ext.description || (ext.path || '');
+      info.append(title, desc);
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'toggle-switch toggle-sm';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-checked', String(Boolean(ext.enabled)));
+      toggle.setAttribute('aria-label', `Toggle ${ext.name}`);
+      toggle.addEventListener('click', () => {
+        sendIpc({ cmd: 'toggle_extension', id: ext.id, enabled: !ext.enabled });
+      });
+
+      top.append(info, toggle);
+      li.appendChild(top);
+
+      if (!ext.is_builtin) {
+        const actions = document.createElement('div');
+        actions.className = 'ext-actions';
+        const pathTxt = document.createElement('span');
+        pathTxt.className = 'dl-meta';
+        pathTxt.textContent = ext.path || ext.id;
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'btn-link';
+        rmBtn.textContent = 'Remove';
+        rmBtn.addEventListener('click', () => {
+          sendIpc({ cmd: 'remove_extension', id: ext.id });
+        });
+        actions.append(pathTxt, rmBtn);
+        li.appendChild(actions);
+      }
+
+      return li;
+    }
+
+    const uFrag = document.createDocumentFragment();
+    for (const ext of unpacked) uFrag.appendChild(buildExtCard(ext));
+    els.extUnpackedList.replaceChildren(uFrag);
+
+    const bFrag = document.createDocumentFragment();
+    for (const ext of builtins) bFrag.appendChild(buildExtCard(ext));
+    els.extBuiltinList.replaceChildren(bFrag);
+  }
+
   function renderSettingsPanel() {
+    setSettingsTab(state.settingsTab);
+    applyAppearance();
     const s = state.settings;
     const engine = s.search_engine || { kind: 'google' };
     els.settingSearchEngine.value = engine.kind || 'google';
@@ -1180,7 +1547,7 @@
 
   /* ==================== AUTOCOMPLETE ==================== */
 
-  function emitAutocompleteHeight(heightPx) {
+  function emitTopStripHeight(heightPx) {
     const clean = Math.max(0, Math.round(heightPx || 0));
     if (clean !== state.autocomplete.lastHeightPx) {
       state.autocomplete.lastHeightPx = clean;
@@ -1195,7 +1562,7 @@
     els.autocompleteStrip.hidden = true;
     els.autocompleteList.replaceChildren();
     els.omnibox.setAttribute('aria-expanded', 'false');
-    emitAutocompleteHeight(0);
+    emitTopStripHeight(state.findBarOpen ? 40 : 0);
   }
 
   function renderAutocomplete() {
@@ -1203,6 +1570,12 @@
     if (!items.length || document.activeElement !== els.omnibox) {
       closeAutocomplete();
       return;
+    }
+
+    if (state.findBarOpen) {
+      state.findBarOpen = false;
+      els.findBar.hidden = true;
+      sendIpc({ cmd: 'stop_find_in_page' });
     }
 
     const frag = document.createDocumentFragment();
@@ -1251,7 +1624,7 @@
     }
 
     const measuredHeight = Math.ceil(els.autocompleteStrip.getBoundingClientRect().height);
-    emitAutocompleteHeight(measuredHeight || items.length * 36 + 14);
+    emitTopStripHeight(measuredHeight || items.length * 36 + 14);
   }
 
   /* ==================== RUST -> JS EVENTS ==================== */
@@ -1269,12 +1642,16 @@
         state.activeTabId = ev.active_tab_id ?? null;
         state.sidePanel = ev.side_panel || 'none';
         state.stats = ev.stats || state.stats;
-        state.settings = ev.settings || state.settings;
+        state.settings = Object.assign({}, state.settings, ev.settings || {});
+        if (state.settings.custom_wallpaper_file) {
+          state.customWallpaperUrl = `/wallpaper?f=${encodeURIComponent(state.settings.custom_wallpaper_file)}`;
+        }
         state.isPortable = Boolean(ev.is_portable);
         state.dataDir = ev.data_dir || '';
         state.isCurrentBookmarked = Boolean(ev.is_current_bookmarked);
         loadNtpShortcuts();
         renderNtpShortcuts();
+        applyAppearance();
         renderThemeAndWindow();
         renderNtpStats();
         renderTabs();
@@ -1372,14 +1749,79 @@
           sendIpc({ cmd: 'list_bookmarks' });
         } else if (state.sidePanel === 'history') {
           sendIpc({ cmd: 'list_history', query: els.historyFilter.value.trim() || null, limit: 150 });
+        } else if (state.sidePanel === 'downloads') {
+          sendIpc({ cmd: 'list_downloads' });
+        } else if (state.sidePanel === 'extensions') {
+          sendIpc({ cmd: 'list_extensions' });
         }
         break;
 
       case 'settings_updated':
-        if (ev.settings) state.settings = ev.settings;
+        if (ev.settings) {
+          state.settings = Object.assign({}, state.settings, ev.settings);
+          if (!state.settings.custom_wallpaper_file) {
+            state.customWallpaperUrl = null;
+          }
+        }
+        applyAppearance();
         renderToolbar();
         if (state.sidePanel === 'settings') renderSettingsPanel();
         if (state.sidePanel === 'shields') renderShieldsPanel();
+        if (state.sidePanel === 'menu') renderZoomUi();
+        break;
+
+      case 'zoom_changed':
+        state.settings.zoom_percent = Number(ev.zoom_percent) || 100;
+        renderZoomUi();
+        break;
+
+      case 'fullscreen_changed':
+        state.isFullscreen = Boolean(ev.is_fullscreen);
+        renderZoomUi();
+        break;
+
+      case 'downloads_list':
+        state.downloads = Array.isArray(ev.downloads) ? ev.downloads : [];
+        if (state.sidePanel === 'downloads') renderDownloadsPanel();
+        break;
+
+      case 'extensions_list':
+        state.extensions = Array.isArray(ev.extensions) ? ev.extensions : [];
+        state.webviewExtensionsSupported = Boolean(ev.webview_extensions_supported);
+        state.extensionsError = ev.error || null;
+        if (state.sidePanel === 'extensions') renderExtensionsPanel();
+        break;
+
+      case 'wallpaper_updated':
+        if (ev.preset) state.settings.wallpaper_preset = ev.preset;
+        state.customWallpaperUrl = isSafeWallpaperUrl(ev.custom_url) ? ev.custom_url.trim() : null;
+        if (!state.customWallpaperUrl && state.settings.wallpaper_preset !== 'custom') {
+          state.settings.custom_wallpaper_file = null;
+        }
+        if (typeof ev.dim === 'number') state.settings.wallpaper_dim = ev.dim;
+        if (ev.glass_style) state.settings.glass_style = ev.glass_style;
+        applyAppearance();
+        if (state.settings.wallpaper_preset === 'custom' && state.customWallpaperUrl) {
+          showWpStatus('Custom wallpaper applied.', 2200);
+        } else {
+          showWpStatus('', 0);
+        }
+        break;
+
+      case 'open_find_bar':
+        openFindBar();
+        break;
+
+      case 'browsing_data_cleared':
+        if (els.browsingDataStatus) {
+          if (browsingDataStatusTimer) clearTimeout(browsingDataStatusTimer);
+          els.browsingDataStatus.hidden = false;
+          setTextIfChanged(els.browsingDataStatus, ev.message || 'Browsing data cleared.');
+          browsingDataStatusTimer = setTimeout(() => {
+            els.browsingDataStatus.hidden = true;
+            browsingDataStatusTimer = null;
+          }, 3500);
+        }
         break;
 
       case 'window_state_changed':
@@ -1454,9 +1896,6 @@
   for (const btn of els.railPanelToggles) {
     btn.addEventListener('click', () => togglePanel(btn.dataset.panel));
   }
-  if (els.railBtnPrivate) {
-    els.railBtnPrivate.addEventListener('click', () => sendIpc({ cmd: 'new_private_window' }));
-  }
   if (els.railBtnNewTab) {
     els.railBtnNewTab.addEventListener('click', () => sendIpc({ cmd: 'new_tab', url: null }));
   }
@@ -1472,6 +1911,181 @@
       }
     });
   }
+
+  // Authentic Brave Hamburger Menu actions
+  els.menuNewTab.addEventListener('click', () => {
+    sendIpc({ cmd: 'new_tab', url: null });
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+  });
+  els.menuNewWindow.addEventListener('click', () => {
+    sendIpc({ cmd: 'new_window' });
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+  });
+  els.menuNewPrivate.addEventListener('click', () => {
+    sendIpc({ cmd: 'new_private_window' });
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+  });
+  els.menuSidebarOn.addEventListener('click', () => pushSettings({ sidebar_visible: true }));
+  els.menuSidebarOff.addEventListener('click', () => pushSettings({ sidebar_visible: false }));
+  els.menuHistory.addEventListener('click', () => sendIpc({ cmd: 'toggle_side_panel', panel: 'history' }));
+  els.menuBookmarks.addEventListener('click', () => sendIpc({ cmd: 'toggle_side_panel', panel: 'bookmarks' }));
+  els.menuDownloads.addEventListener('click', () => sendIpc({ cmd: 'toggle_side_panel', panel: 'downloads' }));
+  els.menuExtensions.addEventListener('click', () => sendIpc({ cmd: 'toggle_side_panel', panel: 'extensions' }));
+  els.menuDeleteData.addEventListener('click', () => {
+    setSettingsTab('privacy');
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'settings' });
+  });
+  els.menuZoomOut.addEventListener('click', () => sendIpc({ cmd: 'set_zoom', delta: -10 }));
+  els.menuZoomReset.addEventListener('click', () => sendIpc({ cmd: 'set_zoom', delta: 0 }));
+  els.menuZoomIn.addEventListener('click', () => sendIpc({ cmd: 'set_zoom', delta: 10 }));
+  els.menuFullscreen.addEventListener('click', () => sendIpc({ cmd: 'toggle_fullscreen' }));
+  els.menuPrint.addEventListener('click', () => {
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+    sendIpc({ cmd: 'print_page' });
+  });
+  els.menuFind.addEventListener('click', () => {
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+    openFindBar();
+  });
+  els.menuDevtools.addEventListener('click', () => {
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'none' });
+    sendIpc({ cmd: 'open_dev_tools' });
+  });
+  els.menuSettings.addEventListener('click', () => {
+    setSettingsTab('appearance');
+    sendIpc({ cmd: 'toggle_side_panel', panel: 'settings' });
+  });
+  els.menuExit.addEventListener('click', () => sendIpc({ cmd: 'exit_app' }));
+
+  // Find-in-page bar interactions
+  els.findInput.addEventListener('input', () => {
+    const q = els.findInput.value;
+    if (q) sendIpc({ cmd: 'find_in_page', query: q, forward: true });
+    else sendIpc({ cmd: 'stop_find_in_page' });
+  });
+  els.findInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = els.findInput.value;
+      if (q) sendIpc({ cmd: 'find_in_page', query: q, forward: !e.shiftKey });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeFindBar();
+    }
+  });
+  els.btnFindNext.addEventListener('click', () => {
+    const q = els.findInput.value;
+    if (q) sendIpc({ cmd: 'find_in_page', query: q, forward: true });
+  });
+  els.btnFindPrev.addEventListener('click', () => {
+    const q = els.findInput.value;
+    if (q) sendIpc({ cmd: 'find_in_page', query: q, forward: false });
+  });
+  els.btnFindClose.addEventListener('click', closeFindBar);
+
+  // Extensions actions
+  els.btnLoadUnpacked.addEventListener('click', () => {
+    sendIpc({ cmd: 'load_unpacked_extension', path: null });
+  });
+
+  // Settings category tabs
+  for (const btn of els.settingsTabBtns) {
+    btn.addEventListener('click', () => setSettingsTab(btn.dataset.stab));
+  }
+
+  // Wallpaper & Appearance actions
+  for (const btn of els.wpSwatches) {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.preset;
+      if (!preset) return;
+      state.settings.wallpaper_preset = preset;
+      applyAppearance();
+      sendIpc({ cmd: 'set_wallpaper_preset', preset });
+    });
+  }
+  els.btnWpReset.addEventListener('click', () => {
+    state.settings.wallpaper_preset = 'aurora';
+    state.customWallpaperUrl = null;
+    applyAppearance();
+    sendIpc({ cmd: 'reset_wallpaper' });
+  });
+  els.btnWpUpload.addEventListener('click', () => {
+    els.wpFileInput.value = '';
+    els.wpFileInput.click();
+  });
+  els.wpFileInput.addEventListener('change', () => {
+    const file = els.wpFileInput.files && els.wpFileInput.files[0];
+    if (!file) return;
+    if (file.type && !['image/png', 'image/jpeg', 'image/webp'].includes(file.type.toLowerCase())) {
+      showWpStatus('Please choose a PNG, JPG, or WEBP image.', 3200);
+      return;
+    }
+    if (file.size > MAX_WALLPAPER_UPLOAD_BYTES) {
+      showWpStatus('Image must be 8 MB or smaller.', 3200);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      showWpStatus('Applying custom wallpaper...', 4000);
+      sendIpc({ cmd: 'upload_custom_wallpaper', filename: file.name, data_base64: dataUrl });
+    };
+    reader.onerror = () => {
+      showWpStatus('Could not read the selected image file.', 3200);
+    };
+    reader.readAsDataURL(file);
+  });
+  els.settingWpDim.addEventListener('input', () => {
+    const dim = Math.max(0, Math.min(80, Number(els.settingWpDim.value) || 0));
+    state.settings.wallpaper_dim = dim;
+    applyAppearance();
+  });
+  els.settingWpDim.addEventListener('change', () => {
+    const dim = Math.max(0, Math.min(80, Number(els.settingWpDim.value) || 0));
+    pushSettings({ wallpaper_dim: dim });
+  });
+  for (const btn of els.glassStyleBtns) {
+    btn.addEventListener('click', () => {
+      const style = btn.dataset.glass;
+      if (style) pushSettings({ glass_style: style });
+    });
+  }
+  els.settingSidebarToggle.addEventListener('click', () => {
+    pushSettings({ sidebar_visible: !state.settings.sidebar_visible });
+  });
+
+  // Delete Browsing Data (with 2-step confirmation)
+  els.btnDeleteBrowsingData.addEventListener('click', () => {
+    const clearHistory = Boolean(els.chkClearHistory.checked);
+    const clearCache = Boolean(els.chkClearCache.checked);
+    const clearCookies = Boolean(els.chkClearCookies.checked);
+    if (!clearHistory && !clearCache && !clearCookies) return;
+
+    if (!state.deleteDataArmed) {
+      state.deleteDataArmed = true;
+      els.btnDeleteBrowsingData.textContent = 'Click again to confirm';
+      els.btnDeleteBrowsingData.classList.add('confirming');
+      if (deleteDataTimer) clearTimeout(deleteDataTimer);
+      deleteDataTimer = setTimeout(() => {
+        state.deleteDataArmed = false;
+        els.btnDeleteBrowsingData.textContent = 'Clear Selected Data';
+        els.btnDeleteBrowsingData.classList.remove('confirming');
+      }, 3000);
+      return;
+    }
+
+    state.deleteDataArmed = false;
+    if (deleteDataTimer) clearTimeout(deleteDataTimer);
+    els.btnDeleteBrowsingData.textContent = 'Clear Selected Data';
+    els.btnDeleteBrowsingData.classList.remove('confirming');
+    sendIpc({
+      cmd: 'delete_browsing_data',
+      clear_history: clearHistory,
+      clear_cache: clearCache,
+      clear_cookies: clearCookies,
+    });
+  });
 
   // Interactive NTP Search Engine Switcher (Google -> Brave -> DuckDuckGo)
   if (els.btnNtpEngineSwitch) {
@@ -1494,6 +2108,7 @@
   });
 
   els.btnNtpCustomize.addEventListener('click', () => {
+    setSettingsTab('appearance');
     togglePanel('settings');
   });
 
@@ -1701,6 +2316,12 @@
       return;
     }
 
+    if (e.key === 'Escape' && state.findBarOpen) {
+      e.preventDefault();
+      closeFindBar();
+      return;
+    }
+
     if (ctrl && !e.shiftKey && key === 't') {
       e.preventDefault();
       sendIpc({ cmd: 'new_tab', url: null });
@@ -1718,6 +2339,37 @@
       e.preventDefault();
       els.omnibox.focus();
       els.omnibox.select();
+    } else if (ctrl && !e.shiftKey && key === 'f') {
+      e.preventDefault();
+      openFindBar();
+    } else if (ctrl && !e.shiftKey && key === 'j') {
+      e.preventDefault();
+      togglePanel('downloads');
+    } else if (ctrl && !e.shiftKey && key === 'h') {
+      e.preventDefault();
+      togglePanel('history');
+    } else if (ctrl && !e.shiftKey && key === 'p') {
+      e.preventDefault();
+      sendIpc({ cmd: 'print_page' });
+    } else if (ctrl && e.shiftKey && (key === 'delete' || key === 'backspace')) {
+      e.preventDefault();
+      setSettingsTab('privacy');
+      sendIpc({ cmd: 'toggle_side_panel', panel: 'settings' });
+    } else if (ctrl && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      sendIpc({ cmd: 'set_zoom', delta: 10 });
+    } else if (ctrl && e.key === '-') {
+      e.preventDefault();
+      sendIpc({ cmd: 'set_zoom', delta: -10 });
+    } else if (ctrl && e.key === '0') {
+      e.preventDefault();
+      sendIpc({ cmd: 'set_zoom', delta: 0 });
+    } else if (e.key === 'F11') {
+      e.preventDefault();
+      sendIpc({ cmd: 'toggle_fullscreen' });
+    } else if (e.key === 'F12' || (ctrl && e.shiftKey && key === 'i')) {
+      e.preventDefault();
+      sendIpc({ cmd: 'open_dev_tools' });
     } else if (e.key === 'F5' || (ctrl && key === 'r')) {
       e.preventDefault();
       sendIpc({ cmd: 'reload' });
@@ -1757,6 +2409,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     loadNtpShortcuts();
     renderNtpShortcuts();
+    applyAppearance();
     renderThemeAndWindow();
     renderSearchEngineUi();
     syncNtpVisibility();

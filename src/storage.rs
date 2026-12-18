@@ -91,6 +91,12 @@ impl Storage {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS unpacked_extensions (
+                path TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                added_at INTEGER NOT NULL
+            );
             ",
         )
     }
@@ -479,19 +485,69 @@ impl Storage {
         let raw: Option<String> = stmt
             .query_row(params![SETTINGS_KEY], |row| row.get(0))
             .optional()?;
-        Ok(raw
+        let mut settings = raw
             .and_then(|json| serde_json::from_str::<AppSettings>(&json).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        settings.sanitize();
+        Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
-        let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".to_string());
+        let mut sanitized = settings.clone();
+        sanitized.sanitize();
+        let json = serde_json::to_string(&sanitized).unwrap_or_else(|_| "{}".to_string());
         let mut stmt = self.conn.prepare_cached(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         )?;
         stmt.execute(params![SETTINGS_KEY, json])?;
         Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Unpacked Chromium Extensions Persistence
+    // -------------------------------------------------------------------------
+
+    /// Returns `(path, enabled)` tuples ordered by `added_at ASC`.
+    pub fn list_unpacked_extensions(&self) -> Result<Vec<(String, bool)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, enabled FROM unpacked_extensions ORDER BY added_at ASC, path ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0))
+        })?;
+        rows.collect()
+    }
+
+    pub fn upsert_unpacked_extension(&self, path: &str, enabled: bool) -> Result<()> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let now = unix_timestamp();
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO unpacked_extensions (path, enabled, added_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET enabled = excluded.enabled",
+        )?;
+        stmt.execute(params![trimmed, i64::from(enabled), now])?;
+        Ok(())
+    }
+
+    pub fn set_unpacked_extension_enabled(&self, path: &str, enabled: bool) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(
+            "UPDATE unpacked_extensions SET enabled = ?2 WHERE path = ?1",
+        )?;
+        let changed = stmt.execute(params![path.trim(), i64::from(enabled)])?;
+        Ok(changed > 0)
+    }
+
+    pub fn remove_unpacked_extension(&self, path: &str) -> Result<bool> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("DELETE FROM unpacked_extensions WHERE path = ?1")?;
+        let changed = stmt.execute(params![path.trim()])?;
+        Ok(changed > 0)
     }
 }
 
@@ -736,5 +792,53 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn legacy_settings_json_backwards_compat_and_unpacked_extensions_crud() {
+        let db = Storage::open_in_memory().unwrap();
+
+        // Simulate a legacy DB row written before Round 9 fields existed
+        let legacy_json = r#"{"search_engine":{"kind":"brave"},"https_upgrade_enabled":true,"shields_enabled_default":true,"memory_saver_enabled":true,"suspend_after_secs":60,"unload_after_secs":300,"max_loaded_tabs":4}"#;
+        db.conn
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params![SETTINGS_KEY, legacy_json],
+            )
+            .unwrap();
+
+        let loaded = db.get_settings().unwrap();
+        assert_eq!(loaded.search_engine, SearchEngine::Brave);
+        assert_eq!(loaded.wallpaper_preset, "aurora");
+        assert_eq!(loaded.custom_wallpaper_file, None);
+        assert_eq!(loaded.wallpaper_dim, 30);
+        assert!(loaded.sidebar_visible);
+        assert_eq!(loaded.glass_style, "liquid");
+        assert_eq!(loaded.zoom_percent, 100);
+        assert_eq!(loaded.enabled_builtin_extensions, vec!["cookie-blocker"]);
+
+        // Unpacked extensions CRUD
+        assert!(db.list_unpacked_extensions().unwrap().is_empty());
+        db.upsert_unpacked_extension(r"C:\ext\ublock", true).unwrap();
+        db.upsert_unpacked_extension(r"C:\ext\darkreader", false)
+            .unwrap();
+        assert_eq!(
+            db.list_unpacked_extensions().unwrap(),
+            vec![
+                (r"C:\ext\darkreader".to_string(), false),
+                (r"C:\ext\ublock".to_string(), true),
+            ]
+        );
+
+        assert!(db
+            .set_unpacked_extension_enabled(r"C:\ext\darkreader", true)
+            .unwrap());
+        assert_eq!(
+            db.list_unpacked_extensions().unwrap()[0],
+            (r"C:\ext\darkreader".to_string(), true)
+        );
+
+        assert!(db.remove_unpacked_extension(r"C:\ext\ublock").unwrap());
+        assert_eq!(db.list_unpacked_extensions().unwrap().len(), 1);
     }
 }

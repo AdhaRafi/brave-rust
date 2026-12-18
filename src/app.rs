@@ -1,6 +1,7 @@
 //! Multi-window `tao` event loop, Zero-WebView NTP tab manager, IPC router,
-//! Brave Shields integration (batched stats & coalesced IPC), live process-tree
-//! RAM telemetry, and aggressive-smart Hybrid Pintar Memory Saver driver.
+//! Brave Shields integration (batched stats & coalesced IPC), custom wallpaper
+//! serving, real WebView2 + built-in extensions, downloads, everyday Brave
+//! controls, live process-tree RAM telemetry, and Hybrid Pintar Memory Saver.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +12,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::keyboard::{KeyCode, ModifiersState};
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
 use wry::{PageLoadEvent, Rect};
 
 use crate::config::{self, AppConfig};
@@ -19,13 +20,14 @@ use crate::memory_saver::{MemorySaver, SleepAction, TabActivity};
 use crate::shields::{self, BlockKind, ShieldsEngine};
 use crate::storage::Storage;
 use crate::types::{
-    AppSettings, IpcCommand, MemoryInfo, ShieldStats, SidePanelKind, TabId, TabSleepState,
-    TabSummary, UiEvent, WindowId, CHROME_TOP_HEIGHT, NEWTAB_URL, SIDEBAR_RAIL_WIDTH,
-    SIDE_PANEL_WIDTH,
+    AppSettings, DownloadItem, ExtensionInfo, IpcCommand, MemoryInfo, ShieldStats, SidePanelKind,
+    TabId, TabSleepState, TabSummary, UiEvent, WindowId, CHROME_TOP_HEIGHT, NEWTAB_URL,
+    SIDEBAR_RAIL_WIDTH, SIDE_PANEL_WIDTH,
 };
 use crate::ui;
 use crate::webview::{
-    self, BrowserShortcut, ChildWebView, ContentCallbacks, WebViewProfilePool, ZOrder,
+    self, BrowserShortcut, ChildWebView, ContentCallbacks, WallpaperLoader, WebViewExtension,
+    WebViewProfilePool, ZOrder,
 };
 
 const MEMORY_SAVER_TICK_INTERVAL: Duration = Duration::from_secs(15);
@@ -35,6 +37,7 @@ const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
 const MIN_WINDOW_WIDTH: f64 = 640.0;
 const MIN_WINDOW_HEIGHT: f64 = 420.0;
 const MAX_AUTOCOMPLETE_HEIGHT: u32 = 420;
+const MAX_DOWNLOADS_HISTORY: usize = 50;
 
 /// Internal events routed through `tao::event_loop::EventLoopProxy<AppEvent>`.
 pub enum AppEvent {
@@ -74,6 +77,23 @@ pub enum AppEvent {
         window_id: WindowId,
         tab_id: TabId,
         favicon: Option<String>,
+    },
+    DownloadUpdated {
+        item: DownloadItem,
+    },
+    ExtensionsFetched {
+        window_id: Option<WindowId>,
+        result: Result<Vec<WebViewExtension>, String>,
+        notice: Option<String>,
+    },
+    ExtensionLoaded {
+        window_id: WindowId,
+        folder_path: String,
+        result: Result<WebViewExtension, String>,
+    },
+    BrowsingDataCleared {
+        window_id: WindowId,
+        message: String,
     },
     ShieldBlocked {
         window_id: WindowId,
@@ -150,6 +170,7 @@ struct BrowserWindow {
     side_panel: SidePanelKind,
     autocomplete_height_px: u32,
     last_maximized: bool,
+    is_fullscreen: bool,
     is_focused: bool,
     modifiers: ModifiersState,
 }
@@ -170,25 +191,26 @@ impl BrowserWindow {
         Some(webview::make_logical_rect(0.0, 0.0, w, h))
     }
 
-    fn content_rect(&self) -> Option<Rect> {
+    fn content_rect(&self, sidebar_visible: bool) -> Option<Rect> {
         let (w, h) = self.logical_size()?;
         let (x, y, cw, ch) = compute_content_bounds(
             w,
             h,
             self.autocomplete_height_px,
+            sidebar_visible,
             self.side_panel != SidePanelKind::None,
         );
         Some(webview::make_logical_rect(x, y, cw, ch))
     }
 
-    fn sync_layout(&self) {
+    fn sync_layout(&self, sidebar_visible: bool) {
         let Some(chrome_rect) = self.chrome_rect() else {
             return;
         };
         let _ = self.chrome.set_bounds(chrome_rect);
         self.chrome.set_z_order(ZOrder::Bottom);
 
-        if let Some(content_rect) = self.content_rect() {
+        if let Some(content_rect) = self.content_rect(sidebar_visible) {
             if let Some(active) = self.active_tab_ref() {
                 if let Some(wv) = &active.webview {
                     let _ = wv.set_bounds(content_rect);
@@ -214,8 +236,6 @@ impl BrowserWindow {
     }
 
     fn emit_to_ntp_tabs(&self, event: &UiEvent) {
-        // Chrome UI embeds `#ntp-view` directly (Zero-WebView NTP), so Chrome
-        // receives `StatsUpdated` for live NTP counters as well.
         self.emit_chrome(event);
     }
 
@@ -227,8 +247,6 @@ impl BrowserWindow {
     }
 }
 
-/// Coalesced Shield stats buffer that collapses ad-heavy bursts (30-100 blocks
-/// in <200ms) into a single batched SQLite write and a single IPC push per tab.
 #[derive(Default)]
 struct PendingStatsBatch {
     db_ads: u64,
@@ -257,6 +275,8 @@ struct BrowserApp {
     settings: AppSettings,
     https_upgrade_enabled: Arc<AtomicBool>,
     shared_stats: Arc<RwLock<ShieldStats>>,
+    shared_wallpaper_file: Arc<RwLock<Option<String>>>,
+    wallpaper_version: u64,
     pending_stats: PendingStatsBatch,
     flush_notify_tx: mpsc::Sender<()>,
     window_icon: Option<Icon>,
@@ -264,6 +284,9 @@ struct BrowserApp {
     proxy: EventLoopProxy<AppEvent>,
     windows: HashMap<WindowId, BrowserWindow>,
     tao_to_win: HashMap<tao::window::WindowId, WindowId>,
+    downloads: Vec<DownloadItem>,
+    unpacked_ext_paths: HashMap<String, String>,
+    startup_extensions_restored: bool,
     next_window_id: u64,
     next_tab_id: u64,
 }
@@ -281,7 +304,8 @@ impl BrowserApp {
         let storage = Storage::open(&config.db_path())
             .map_err(|e| format!("failed to open SQLite database: {e}"))?;
 
-        let settings = storage.get_settings().unwrap_or_default();
+        let mut settings = storage.get_settings().unwrap_or_default();
+        settings.sanitize();
         let stats = storage.get_stats().unwrap_or_default();
         let disabled_domains = storage.list_disabled_shield_domains().unwrap_or_default();
 
@@ -289,7 +313,6 @@ impl BrowserApp {
         shields.set_default_enabled(settings.shields_enabled_default);
         shields.set_exceptions(disabled_domains);
 
-        // Refresh EasyList + EasyPrivacy asynchronously without blocking startup.
         let _ = shields::updater::spawn_background_update(
             config.adblock_cache_path(),
             shields.clone(),
@@ -298,6 +321,7 @@ impl BrowserApp {
         let memory_saver = MemorySaver::from_settings(&settings);
         let https_upgrade_enabled = Arc::new(AtomicBool::new(settings.https_upgrade_enabled));
         let shared_stats = Arc::new(RwLock::new(stats));
+        let shared_wallpaper_file = Arc::new(RwLock::new(settings.custom_wallpaper_file.clone()));
         let pool = WebViewProfilePool::new(config.webview_data_dir());
 
         let (icon_rgba, icon_w, icon_h) = config::app_icon_rgba();
@@ -311,6 +335,8 @@ impl BrowserApp {
             settings,
             https_upgrade_enabled,
             shared_stats,
+            shared_wallpaper_file,
+            wallpaper_version: 1,
             pending_stats: PendingStatsBatch::default(),
             flush_notify_tx,
             window_icon,
@@ -318,9 +344,29 @@ impl BrowserApp {
             proxy,
             windows: HashMap::new(),
             tao_to_win: HashMap::new(),
+            downloads: Vec::new(),
+            unpacked_ext_paths: HashMap::new(),
+            startup_extensions_restored: false,
             next_window_id: 1,
             next_tab_id: 1,
         })
+    }
+
+    fn make_wallpaper_loader(&self) -> WallpaperLoader {
+        let cfg = self.config.clone();
+        let file_ref = Arc::clone(&self.shared_wallpaper_file);
+        Arc::new(move || {
+            let filename = file_ref.read().ok()?.clone()?;
+            cfg.load_custom_wallpaper(&filename)
+        })
+    }
+
+    fn custom_wallpaper_url(&self) -> Option<String> {
+        self.settings
+            .custom_wallpaper_file
+            .as_ref()
+            .filter(|f| !f.trim().is_empty())
+            .map(|_| format!("/wallpaper?v={}", self.wallpaper_version))
     }
 
     fn alloc_window_id(&mut self) -> WindowId {
@@ -356,8 +402,6 @@ impl BrowserApp {
         }
     }
 
-    /// Flush any buffered Normal-mode stats to SQLite in a single batched write
-    /// and push coalesced UI updates to affected tabs and open NTP views.
     fn flush_pending_stats(&mut self) {
         self.pending_stats.flush_scheduled = false;
         if !self.pending_stats.is_dirty() {
@@ -409,7 +453,6 @@ impl BrowserApp {
             .build(target)
             .map_err(|e| format!("failed to build window: {e}"))?;
 
-        // Native Windows 11 dark mode, rounded corners, and hairline Brave border.
         webview::apply_window_polish(&window, is_private);
 
         let tao_id = window.id();
@@ -417,6 +460,7 @@ impl BrowserApp {
         let logical: LogicalSize<f64> = window.inner_size().to_logical(scale);
         let chrome_rect = webview::make_logical_rect(0.0, 0.0, logical.width, logical.height);
 
+        let wallpaper_loader = self.make_wallpaper_loader();
         let proxy_ipc = self.proxy.clone();
         let proxy_key = self.proxy.clone();
         let chrome = ChildWebView::create_chrome(
@@ -424,6 +468,7 @@ impl BrowserApp {
             &mut self.pool,
             is_private,
             chrome_rect,
+            wallpaper_loader,
             move |raw| {
                 let _ = proxy_ipc.send_event(AppEvent::IpcCommand {
                     window_id,
@@ -451,6 +496,7 @@ impl BrowserApp {
             side_panel: SidePanelKind::None,
             autocomplete_height_px: 0,
             last_maximized: is_maximized,
+            is_fullscreen: false,
             is_focused: true,
             modifiers: ModifiersState::empty(),
         };
@@ -458,11 +504,44 @@ impl BrowserApp {
         self.tao_to_win.insert(tao_id, window_id);
         self.windows.insert(window_id, browser_win);
 
-        // Open initial tab (`brave://newtab` by default — Zero Content WebView!).
+        // Restore persisted unpacked Chromium extensions into the Normal profile once on startup.
+        if !is_private && !self.startup_extensions_restored {
+            self.startup_extensions_restored = true;
+            self.restore_persisted_extensions(window_id);
+        }
+
         let start_url = initial_url.unwrap_or_else(|| NEWTAB_URL.to_string());
         self.open_tab(window_id, Some(start_url), true);
 
         Ok(window_id)
+    }
+
+    fn restore_persisted_extensions(&mut self, window_id: WindowId) {
+        let saved = self.storage.list_unpacked_extensions().unwrap_or_default();
+        if saved.is_empty() {
+            return;
+        }
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        if !win.chrome.supports_browser_extensions() {
+            return;
+        }
+
+        for (folder_path, _enabled) in saved {
+            if !std::path::Path::new(&folder_path).is_dir() {
+                continue;
+            }
+            let proxy = self.proxy.clone();
+            let path_clone = folder_path.clone();
+            win.chrome.add_browser_extension(&folder_path, move |res| {
+                let _ = proxy.send_event(AppEvent::ExtensionLoaded {
+                    window_id,
+                    folder_path: path_clone,
+                    result: res,
+                });
+            });
+        }
     }
 
     fn build_content_webview(
@@ -472,10 +551,17 @@ impl BrowserApp {
         logical_url: &str,
         visible: bool,
     ) -> Option<ChildWebView> {
+        let sidebar_visible = self.settings.sidebar_visible;
+        let zoom_percent = self.settings.zoom_percent;
         let win = self.windows.get(&window_id)?;
-        let bounds = win.content_rect().unwrap_or_else(|| {
-            let (x, y, cw, ch) =
-                compute_content_bounds(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, 0, false);
+        let bounds = win.content_rect(sidebar_visible).unwrap_or_else(|| {
+            let (x, y, cw, ch) = compute_content_bounds(
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT,
+                0,
+                sidebar_visible,
+                false,
+            );
             webview::make_logical_rect(x, y, cw, ch)
         });
         let is_private = win.is_private;
@@ -493,6 +579,7 @@ impl BrowserApp {
             logical_url,
             bounds,
             visible,
+            zoom_percent,
             shields,
             https_flag,
             shared_stats,
@@ -514,6 +601,7 @@ impl BrowserApp {
         let p_hist = self.proxy.clone();
         let p_aud = self.proxy.clone();
         let p_fav = self.proxy.clone();
+        let p_dl = self.proxy.clone();
         let p_blk = self.proxy.clone();
         let p_https = self.proxy.clone();
         let p_new = self.proxy.clone();
@@ -571,6 +659,9 @@ impl BrowserApp {
                     favicon,
                 });
             }),
+            on_download_update: Box::new(move |item| {
+                let _ = p_dl.send_event(AppEvent::DownloadUpdated { item });
+            }),
             on_shield_blocked: Box::new(move |kind| {
                 let _ = p_blk.send_event(AppEvent::ShieldBlocked {
                     window_id,
@@ -597,6 +688,34 @@ impl BrowserApp {
         }
     }
 
+    fn sync_all_window_layouts(&self) {
+        let sidebar_visible = self.settings.sidebar_visible;
+        for win in self.windows.values() {
+            win.sync_layout(sidebar_visible);
+        }
+    }
+
+    fn apply_builtin_extensions_to_tab(&self, tab: &TabState) {
+        if webview::is_internal_or_chrome_url(&tab.url) {
+            return;
+        }
+        if let Some(wv) = &tab.webview {
+            let script = webview::builtin_extensions_sync_script(
+                &self.settings.enabled_builtin_extensions,
+                &tab.url,
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    fn apply_builtin_extensions_to_all_tabs(&self) {
+        for win in self.windows.values() {
+            for tab in &win.tabs {
+                self.apply_builtin_extensions_to_tab(tab);
+            }
+        }
+    }
+
     fn open_tab(&mut self, window_id: WindowId, url: Option<String>, activate: bool) -> Option<TabId> {
         self.flush_pending_stats();
 
@@ -616,7 +735,6 @@ impl BrowserApp {
 
         let tab_id = self.alloc_tab_id();
 
-        // Hide currently active tab and immediately drop its memory usage target to Low.
         if activate {
             if let Some(win) = self.windows.get_mut(&window_id) {
                 if let Some(prev_id) = win.active_tab {
@@ -633,8 +751,6 @@ impl BrowserApp {
             }
         }
 
-        // Zero-WebView NTP: never allocate a Content WebView for `brave://newtab`!
-        // Chrome UI's embedded `#ntp-view` renders it with 0 extra processes & 0 MB RAM.
         let webview = if is_ntp {
             None
         } else {
@@ -657,20 +773,20 @@ impl BrowserApp {
             webview,
         };
 
+        let sidebar_visible = self.settings.sidebar_visible;
         if let Some(win) = self.windows.get_mut(&window_id) {
             win.tabs.push(tab);
             if activate || win.active_tab.is_none() {
                 win.active_tab = Some(tab_id);
                 win.autocomplete_height_px = 0;
             }
-            win.sync_layout();
+            win.sync_layout(sidebar_visible);
             if is_ntp && activate {
                 let _ = win.chrome.focus();
             }
         }
 
         if !is_ntp {
-            // Immediately enforce `max_loaded_tabs` LRU eviction when a new content WebView spawns.
             self.run_memory_saver_tick_inner(false);
         }
 
@@ -698,14 +814,18 @@ impl BrowserApp {
             return;
         };
 
+        let sidebar_visible = self.settings.sidebar_visible;
+        let zoom_percent = self.settings.zoom_percent;
+
         if prev_id == Some(tab_id) && !needs_recreate && !was_suspended {
             if let Some(win) = self.windows.get(&window_id) {
-                win.sync_layout();
+                win.sync_layout(sidebar_visible);
                 if is_ntp {
                     let _ = win.chrome.focus();
                 } else if let Some(active) = win.active_tab_ref() {
                     if let Some(wv) = &active.webview {
                         wv.set_memory_usage_low(false);
+                        wv.set_zoom(zoom_percent);
                         let _ = wv.set_visible(true);
                         let _ = wv.focus();
                     }
@@ -714,7 +834,6 @@ impl BrowserApp {
             return;
         }
 
-        // Hide previous active tab and immediately apply Low memory target unless audible.
         if let Some(old_id) = prev_id {
             if old_id != tab_id {
                 if let Some(win) = self.windows.get_mut(&window_id) {
@@ -731,7 +850,6 @@ impl BrowserApp {
             }
         }
 
-        // Recreate Content WebView on demand only for non-NTP unloaded tabs.
         let recreated_wv = if needs_recreate {
             self.build_content_webview(window_id, tab_id, &recreate_url, true)
         } else {
@@ -755,15 +873,17 @@ impl BrowserApp {
                 } else if was_suspended {
                     if let Some(wv) = &tab.webview {
                         wv.resume();
+                        wv.set_zoom(zoom_percent);
                     }
                     tab.sleep_state = TabSleepState::Active;
                 } else if let Some(wv) = &tab.webview {
                     wv.set_memory_usage_low(false);
+                    wv.set_zoom(zoom_percent);
                     let _ = wv.set_visible(true);
                 }
             }
 
-            win.sync_layout();
+            win.sync_layout(sidebar_visible);
             if is_ntp {
                 let _ = win.chrome.focus();
             } else if let Some(active) = win.active_tab_ref() {
@@ -889,7 +1009,6 @@ impl BrowserApp {
         let mut target_url =
             config::normalize_omnibox_input(raw_input, &self.settings.search_engine);
 
-        // Pre-upgrade HTTP -> HTTPS when enabled & site shields are active.
         if !webview::is_internal_or_chrome_url(&target_url)
             && self.https_upgrade_enabled.load(Ordering::Relaxed)
             && self.shields.is_shields_enabled_for(&target_url)
@@ -901,8 +1020,8 @@ impl BrowserApp {
         }
 
         let is_ntp = webview::is_newtab_url(&target_url);
+        let sidebar_visible = self.settings.sidebar_visible;
 
-        // Zero-WebView NTP: navigating back to `brave://newtab` drops the Content WebView immediately!
         if is_ntp {
             let mut dropped_wv = false;
             if let Some(win) = self.windows.get_mut(&window_id) {
@@ -920,7 +1039,7 @@ impl BrowserApp {
                     tab.sleep_state = TabSleepState::Active;
                     tab.last_active = Instant::now();
                 }
-                win.sync_layout();
+                win.sync_layout(sidebar_visible);
                 let _ = win.chrome.focus();
             }
             if dropped_wv {
@@ -964,7 +1083,7 @@ impl BrowserApp {
                     let _ = wv.load_url(&target_url);
                 }
             }
-            win.sync_layout();
+            win.sync_layout(sidebar_visible);
             if let Some(active) = win.active_tab_ref() {
                 if let Some(wv) = &active.webview {
                     let _ = wv.focus();
@@ -978,6 +1097,207 @@ impl BrowserApp {
 
         self.push_tabs_updated(window_id);
         self.push_active_shields_update(window_id);
+    }
+
+    fn set_zoom_delta(&mut self, window_id: WindowId, delta: i16) {
+        let next = if delta == 0 {
+            100u16
+        } else {
+            (self.settings.zoom_percent as i32 + delta as i32).clamp(50, 200) as u16
+        };
+        if next == self.settings.zoom_percent && delta != 0 {
+            return;
+        }
+        self.settings.zoom_percent = next;
+
+        let is_private = self
+            .windows
+            .get(&window_id)
+            .map(|w| w.is_private)
+            .unwrap_or(false);
+        if !is_private {
+            let _ = self.storage.save_settings(&self.settings);
+        }
+
+        for win in self.windows.values() {
+            for tab in &win.tabs {
+                if let Some(wv) = &tab.webview {
+                    wv.set_zoom(next);
+                }
+            }
+            win.emit_chrome(&UiEvent::ZoomChanged { zoom_percent: next });
+        }
+    }
+
+    fn toggle_fullscreen(&mut self, window_id: WindowId) {
+        let sidebar_visible = self.settings.sidebar_visible;
+        if let Some(win) = self.windows.get_mut(&window_id) {
+            let next = !win.is_fullscreen;
+            win.is_fullscreen = next;
+            if next {
+                win.window
+                    .set_fullscreen(Some(Fullscreen::Borderless(None)));
+            } else {
+                win.window.set_fullscreen(None);
+            }
+            webview::update_window_corners(&win.window, next || win.window.is_maximized());
+            win.sync_layout(sidebar_visible);
+            win.emit_chrome(&UiEvent::FullscreenChanged {
+                is_fullscreen: next,
+            });
+        }
+    }
+
+    fn broadcast_wallpaper_updated(&self) {
+        let event = UiEvent::WallpaperUpdated {
+            preset: self.settings.wallpaper_preset.clone(),
+            custom_url: self.custom_wallpaper_url(),
+            dim: self.settings.wallpaper_dim,
+            glass_style: self.settings.glass_style.clone(),
+        };
+        let settings_ev = UiEvent::SettingsUpdated {
+            settings: self.settings.clone(),
+        };
+        for win in self.windows.values() {
+            win.emit_chrome(&event);
+            win.emit_chrome(&settings_ev);
+        }
+    }
+
+    fn broadcast_downloads_list(&self) {
+        let event = UiEvent::DownloadsList {
+            downloads: self.downloads.clone(),
+        };
+        for win in self.windows.values() {
+            win.emit_chrome(&event);
+        }
+    }
+
+    fn request_extensions_list(&self, window_id: Option<WindowId>, notice: Option<String>) {
+        let target_win = window_id
+            .and_then(|id| self.windows.get(&id))
+            .or_else(|| self.windows.values().find(|w| !w.is_private))
+            .or_else(|| self.windows.values().next());
+
+        let Some(win) = target_win else {
+            return;
+        };
+
+        if !win.chrome.supports_browser_extensions() {
+            self.emit_extensions_list(window_id, Vec::new(), false, notice);
+            return;
+        }
+
+        let proxy = self.proxy.clone();
+        win.chrome.get_browser_extensions(move |res| {
+            let _ = proxy.send_event(AppEvent::ExtensionsFetched {
+                window_id,
+                result: res,
+                notice,
+            });
+        });
+    }
+
+    fn emit_extensions_list(
+        &self,
+        window_id: Option<WindowId>,
+        webview_exts: Vec<WebViewExtension>,
+        supported: bool,
+        error: Option<String>,
+    ) {
+        let mut extensions =
+            webview::builtin_extensions_catalog(&self.settings.enabled_builtin_extensions);
+
+        for ext in webview_exts {
+            let path = self.unpacked_ext_paths.get(&ext.id).cloned();
+            extensions.push(ExtensionInfo {
+                id: ext.id,
+                name: if ext.name.trim().is_empty() {
+                    "Unpacked Extension".to_string()
+                } else {
+                    ext.name
+                },
+                version: "MV3".to_string(),
+                description: path
+                    .as_deref()
+                    .map(|p| format!("Unpacked Chromium extension ({p})"))
+                    .unwrap_or_else(|| "Unpacked Chromium extension".to_string()),
+                enabled: ext.enabled,
+                is_builtin: false,
+                path,
+            });
+        }
+
+        let event = UiEvent::ExtensionsList {
+            extensions,
+            webview_extensions_supported: supported,
+            error,
+        };
+
+        if let Some(wid) = window_id {
+            if let Some(win) = self.windows.get(&wid) {
+                win.emit_chrome(&event);
+            }
+        } else {
+            for win in self.windows.values() {
+                win.emit_chrome(&event);
+            }
+        }
+    }
+
+    fn toggle_side_panel_to(&mut self, window_id: WindowId, panel: SidePanelKind, force_open: bool) {
+        self.flush_pending_stats();
+
+        let sidebar_visible = self.settings.sidebar_visible;
+        let new_panel = if let Some(win) = self.windows.get_mut(&window_id) {
+            win.side_panel = if !force_open && win.side_panel == panel {
+                SidePanelKind::None
+            } else {
+                panel
+            };
+            win.sync_layout(sidebar_visible);
+            win.emit_chrome(&UiEvent::SidePanelChanged {
+                panel: win.side_panel,
+            });
+            win.side_panel
+        } else {
+            return;
+        };
+
+        match new_panel {
+            SidePanelKind::Shields => self.push_active_shields_update(window_id),
+            SidePanelKind::Bookmarks => self.push_bookmarks_list(window_id),
+            SidePanelKind::History => self.push_history_list(window_id, None, 100),
+            SidePanelKind::Downloads => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::DownloadsList {
+                        downloads: self.downloads.clone(),
+                    });
+                }
+            }
+            SidePanelKind::Extensions => self.request_extensions_list(Some(window_id), None),
+            SidePanelKind::Settings => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::SettingsUpdated {
+                        settings: self.settings.clone(),
+                    });
+                    win.emit_chrome(&UiEvent::MemoryUpdated {
+                        memory: self.compute_memory_info(),
+                    });
+                }
+            }
+            SidePanelKind::Menu => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::ZoomChanged {
+                        zoom_percent: self.settings.zoom_percent,
+                    });
+                    win.emit_chrome(&UiEvent::FullscreenChanged {
+                        is_fullscreen: win.is_fullscreen,
+                    });
+                }
+            }
+            SidePanelKind::None => {}
+        }
     }
 
     fn buffer_https_upgrade(&mut self, window_id: WindowId, tab_id: TabId) {
@@ -1091,7 +1411,6 @@ impl BrowserApp {
                     if let Some(&win_id) = tab_owner.get(&tab_id) {
                         if let Some(win) = self.windows.get_mut(&win_id) {
                             if let Some(tab) = win.tab_mut(tab_id) {
-                                // Drop ChildWebView immediately so WebView2 frees renderer RAM.
                                 drop(tab.webview.take());
                                 tab.sleep_state = TabSleepState::Unloaded;
                                 tab.is_loading = false;
@@ -1132,15 +1451,11 @@ impl BrowserApp {
             }
         }
 
-        // Only poll process-tree memory on the 15s tick when Settings is open
-        // (or immediately after Memory Saver slept/unloaded tabs) — zero idle CPU!
         if memory_changed || (flush_stats && self.any_settings_panel_open()) {
             self.push_memory_info();
         }
     }
 
-    /// One-click "Free RAM Now": force-unload all inactive, unprotected tabs
-    /// and trim process-tree working sets back to Windows.
     fn sleep_inactive_tabs_now(&mut self) {
         self.flush_pending_stats();
 
@@ -1148,7 +1463,6 @@ impl BrowserApp {
         let actions = self.memory_saver.force_unload_inactive(&activities);
         let dirty_windows = self.apply_sleep_actions(actions, &tab_owner);
 
-        // Always trim working sets on explicit user request so RAM drops immediately.
         webview::trim_process_tree_memory();
 
         for win_id in dirty_windows {
@@ -1229,6 +1543,18 @@ impl BrowserApp {
             is_current_bookmarked: self.is_url_bookmarked(active_url),
         };
         win.emit_chrome(&event);
+        win.emit_chrome(&UiEvent::WallpaperUpdated {
+            preset: self.settings.wallpaper_preset.clone(),
+            custom_url: self.custom_wallpaper_url(),
+            dim: self.settings.wallpaper_dim,
+            glass_style: self.settings.glass_style.clone(),
+        });
+        win.emit_chrome(&UiEvent::ZoomChanged {
+            zoom_percent: self.settings.zoom_percent,
+        });
+        win.emit_chrome(&UiEvent::FullscreenChanged {
+            is_fullscreen: win.is_fullscreen,
+        });
         win.emit_chrome(&UiEvent::MemoryUpdated {
             memory: self.compute_memory_info(),
         });
@@ -1383,6 +1709,40 @@ impl BrowserApp {
                     }
                 }
             }
+            BrowserShortcut::ZoomIn => self.set_zoom_delta(window_id, 10),
+            BrowserShortcut::ZoomOut => self.set_zoom_delta(window_id, -10),
+            BrowserShortcut::ZoomReset => self.set_zoom_delta(window_id, 0),
+            BrowserShortcut::ToggleFullscreen => self.toggle_fullscreen(window_id),
+            BrowserShortcut::Print => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            wv.show_print_ui();
+                        }
+                    }
+                }
+            }
+            BrowserShortcut::FindInPage => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    let _ = win.chrome.focus();
+                    win.emit_chrome(&UiEvent::OpenFindBar);
+                }
+            }
+            BrowserShortcut::ToggleDownloads => {
+                self.toggle_side_panel_to(window_id, SidePanelKind::Downloads, false);
+            }
+            BrowserShortcut::OpenDevTools => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            wv.open_devtools();
+                        }
+                    }
+                }
+            }
+            BrowserShortcut::OpenClearBrowsingData => {
+                self.toggle_side_panel_to(window_id, SidePanelKind::Settings, true);
+            }
         }
     }
 
@@ -1398,7 +1758,6 @@ impl BrowserApp {
             return;
         };
 
-        // Any legacy content-side NTP WebView is restricted to safe NTP commands only.
         if from_ntp_tab.is_some()
             && !matches!(cmd, IpcCommand::Navigate { .. } | IpcCommand::NtpReady)
         {
@@ -1511,48 +1870,17 @@ impl BrowserApp {
                 }
             }
             IpcCommand::AutocompleteExpanded { height_px } => {
+                let sidebar_visible = self.settings.sidebar_visible;
                 if let Some(win) = self.windows.get_mut(&window_id) {
                     let clamped = height_px.min(MAX_AUTOCOMPLETE_HEIGHT);
                     if win.autocomplete_height_px != clamped {
                         win.autocomplete_height_px = clamped;
-                        win.sync_layout();
+                        win.sync_layout(sidebar_visible);
                     }
                 }
             }
             IpcCommand::ToggleSidePanel { panel } => {
-                self.flush_pending_stats();
-
-                let new_panel = if let Some(win) = self.windows.get_mut(&window_id) {
-                    win.side_panel = if win.side_panel == panel {
-                        SidePanelKind::None
-                    } else {
-                        panel
-                    };
-                    win.sync_layout();
-                    win.emit_chrome(&UiEvent::SidePanelChanged {
-                        panel: win.side_panel,
-                    });
-                    win.side_panel
-                } else {
-                    return;
-                };
-
-                match new_panel {
-                    SidePanelKind::Shields => self.push_active_shields_update(window_id),
-                    SidePanelKind::Bookmarks => self.push_bookmarks_list(window_id),
-                    SidePanelKind::History => self.push_history_list(window_id, None, 100),
-                    SidePanelKind::Settings => {
-                        if let Some(win) = self.windows.get(&window_id) {
-                            win.emit_chrome(&UiEvent::SettingsUpdated {
-                                settings: self.settings.clone(),
-                            });
-                            win.emit_chrome(&UiEvent::MemoryUpdated {
-                                memory: self.compute_memory_info(),
-                            });
-                        }
-                    }
-                    SidePanelKind::None => {}
-                }
+                self.toggle_side_panel_to(window_id, panel, false);
             }
             IpcCommand::ToggleSiteShields { domain, enabled } => {
                 self.flush_pending_stats();
@@ -1646,14 +1974,27 @@ impl BrowserApp {
                 }
                 self.push_history_list(window_id, None, 100);
             }
-            IpcCommand::UpdateSettings { settings } => {
+            IpcCommand::UpdateSettings { mut settings } => {
+                settings.sanitize();
                 let is_private = self
                     .windows
                     .get(&window_id)
                     .map(|w| w.is_private)
                     .unwrap_or(false);
 
+                let sidebar_changed = settings.sidebar_visible != self.settings.sidebar_visible;
+                let zoom_changed = settings.zoom_percent != self.settings.zoom_percent;
+                let wallpaper_changed = settings.wallpaper_preset != self.settings.wallpaper_preset
+                    || settings.wallpaper_dim != self.settings.wallpaper_dim
+                    || settings.glass_style != self.settings.glass_style
+                    || settings.custom_wallpaper_file != self.settings.custom_wallpaper_file;
+                let builtin_ext_changed =
+                    settings.enabled_builtin_extensions != self.settings.enabled_builtin_extensions;
+
                 self.settings = settings.clone();
+                if let Ok(mut guard) = self.shared_wallpaper_file.write() {
+                    *guard = settings.custom_wallpaper_file.clone();
+                }
                 self.shields
                     .set_default_enabled(settings.shields_enabled_default);
                 self.https_upgrade_enabled
@@ -1664,7 +2005,25 @@ impl BrowserApp {
                     let _ = self.storage.save_settings(&settings);
                 }
 
-                let event = UiEvent::SettingsUpdated { settings };
+                if sidebar_changed {
+                    self.sync_all_window_layouts();
+                }
+                if zoom_changed {
+                    for win in self.windows.values() {
+                        for tab in &win.tabs {
+                            if let Some(wv) = &tab.webview {
+                                wv.set_zoom(self.settings.zoom_percent);
+                            }
+                        }
+                    }
+                }
+                if builtin_ext_changed {
+                    self.apply_builtin_extensions_to_all_tabs();
+                }
+
+                let event = UiEvent::SettingsUpdated {
+                    settings: self.settings.clone(),
+                };
                 let all_ids: Vec<WindowId> = self.windows.keys().copied().collect();
                 for wid in all_ids {
                     if let Some(win) = self.windows.get(&wid) {
@@ -1673,9 +2032,302 @@ impl BrowserApp {
                     self.push_tabs_updated(wid);
                     self.push_active_shields_update(wid);
                 }
+                if wallpaper_changed {
+                    self.broadcast_wallpaper_updated();
+                }
             }
             IpcCommand::SleepInactiveTabs => {
                 self.sleep_inactive_tabs_now();
+            }
+            IpcCommand::SetWallpaperPreset { preset } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                self.settings.wallpaper_preset = preset;
+                self.settings.sanitize();
+                if !is_private {
+                    let _ = self.storage.save_settings(&self.settings);
+                }
+                self.broadcast_wallpaper_updated();
+            }
+            IpcCommand::UploadCustomWallpaper {
+                filename: _,
+                data_base64,
+            } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                match self.config.save_custom_wallpaper(&data_base64) {
+                    Ok(saved_name) => {
+                        self.wallpaper_version = self.wallpaper_version.saturating_add(1);
+                        self.settings.custom_wallpaper_file = Some(saved_name.clone());
+                        self.settings.wallpaper_preset = "custom".to_string();
+                        self.settings.sanitize();
+                        if let Ok(mut guard) = self.shared_wallpaper_file.write() {
+                            *guard = Some(saved_name);
+                        }
+                        if !is_private {
+                            let _ = self.storage.save_settings(&self.settings);
+                        }
+                        self.broadcast_wallpaper_updated();
+                    }
+                    Err(err) => {
+                        eprintln!("[shell] custom wallpaper upload rejected: {err}");
+                        self.broadcast_wallpaper_updated();
+                    }
+                }
+            }
+            IpcCommand::ResetWallpaper => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+                self.settings.wallpaper_preset = "aurora".to_string();
+                self.settings.custom_wallpaper_file = None;
+                self.settings.wallpaper_dim = 30;
+                self.settings.sanitize();
+                if let Ok(mut guard) = self.shared_wallpaper_file.write() {
+                    *guard = None;
+                }
+                if !is_private {
+                    let _ = self.storage.save_settings(&self.settings);
+                }
+                self.broadcast_wallpaper_updated();
+            }
+            IpcCommand::SetZoom { delta } => {
+                self.set_zoom_delta(window_id, delta);
+            }
+            IpcCommand::ToggleFullscreen => {
+                self.toggle_fullscreen(window_id);
+            }
+            IpcCommand::PrintPage => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            wv.show_print_ui();
+                        }
+                    }
+                }
+            }
+            IpcCommand::FindInPage { query, forward } => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            if let Ok(escaped) = serde_json::to_string(&query) {
+                                let backwards = !forward;
+                                let js = format!("window.find({escaped}, false, {backwards}, true);");
+                                let _ = wv.evaluate_script(&js);
+                            }
+                        }
+                    }
+                }
+            }
+            IpcCommand::StopFindInPage => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            let _ = wv.evaluate_script(
+                                "window.getSelection && window.getSelection().removeAllRanges();",
+                            );
+                        }
+                    }
+                }
+            }
+            IpcCommand::OpenDevTools => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    if let Some(active) = win.active_tab_ref() {
+                        if let Some(wv) = &active.webview {
+                            wv.open_devtools();
+                        }
+                    }
+                }
+            }
+            IpcCommand::DeleteBrowsingData {
+                clear_history,
+                clear_cache,
+                clear_cookies,
+            } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+
+                if clear_history && !is_private {
+                    let _ = self.storage.clear_history();
+                    self.push_history_list(window_id, None, 100);
+                }
+
+                let mut parts = Vec::new();
+                if clear_history {
+                    parts.push("history");
+                }
+                if clear_cache {
+                    parts.push("cache");
+                }
+                if clear_cookies {
+                    parts.push("cookies");
+                }
+                let summary = if parts.is_empty() {
+                    "Nothing selected to clear.".to_string()
+                } else {
+                    format!("Cleared {}.", parts.join(", "))
+                };
+
+                if let Some(win) = self.windows.get(&window_id) {
+                    let proxy = self.proxy.clone();
+                    win.chrome.clear_browsing_data(
+                        clear_history,
+                        clear_cache,
+                        clear_cookies,
+                        move |res| {
+                            let message = match res {
+                                Ok(()) => summary,
+                                Err(err) => format!("Partially cleared ({err})"),
+                            };
+                            let _ = proxy.send_event(AppEvent::BrowsingDataCleared {
+                                window_id,
+                                message,
+                            });
+                        },
+                    );
+                }
+            }
+            IpcCommand::ExitApp => {
+                self.flush_pending_stats();
+                *control_flow = ControlFlow::Exit;
+            }
+            IpcCommand::ListDownloads => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::DownloadsList {
+                        downloads: self.downloads.clone(),
+                    });
+                }
+            }
+            IpcCommand::OpenDownloadFolder { path } => {
+                webview::open_download_folder(&path);
+            }
+            IpcCommand::ListExtensions => {
+                self.request_extensions_list(Some(window_id), None);
+            }
+            IpcCommand::LoadUnpackedExtension { path } => {
+                let chosen = match path.filter(|p| !p.trim().is_empty()) {
+                    Some(p) => Some(p),
+                    None => self
+                        .windows
+                        .get(&window_id)
+                        .and_then(|win| webview::pick_extension_folder(&win.window)),
+                };
+                let Some(folder_path) = chosen else {
+                    return;
+                };
+
+                if let Some(win) = self.windows.get(&window_id) {
+                    if !win.chrome.supports_browser_extensions() {
+                        self.emit_extensions_list(
+                            Some(window_id),
+                            Vec::new(),
+                            false,
+                            Some("WebView2 runtime on this system does not support unpacked Chromium extensions.".to_string()),
+                        );
+                        return;
+                    }
+                    let proxy = self.proxy.clone();
+                    let folder_clone = folder_path.clone();
+                    win.chrome.add_browser_extension(&folder_path, move |res| {
+                        let _ = proxy.send_event(AppEvent::ExtensionLoaded {
+                            window_id,
+                            folder_path: folder_clone,
+                            result: res,
+                        });
+                    });
+                }
+            }
+            IpcCommand::ToggleExtension { id, enabled } => {
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+
+                if webview::is_builtin_extension_id(&id) {
+                    if enabled {
+                        if !self
+                            .settings
+                            .enabled_builtin_extensions
+                            .iter()
+                            .any(|e| e == &id)
+                        {
+                            self.settings.enabled_builtin_extensions.push(id);
+                        }
+                    } else {
+                        self.settings
+                            .enabled_builtin_extensions
+                            .retain(|e| e != &id);
+                    }
+                    if !is_private {
+                        let _ = self.storage.save_settings(&self.settings);
+                    }
+                    self.apply_builtin_extensions_to_all_tabs();
+                    self.request_extensions_list(None, None);
+                } else {
+                    if let Some(folder_path) = self.unpacked_ext_paths.get(&id).cloned() {
+                        if !is_private {
+                            let _ = self
+                                .storage
+                                .set_unpacked_extension_enabled(&folder_path, enabled);
+                        }
+                    }
+                    if let Some(win) = self.windows.get(&window_id) {
+                        let proxy = self.proxy.clone();
+                        win.chrome.set_browser_extension_enabled(&id, enabled, move |res| {
+                            let notice = res.err();
+                            let _ = proxy.send_event(AppEvent::IpcCommand {
+                                window_id,
+                                from_ntp_tab: None,
+                                raw: r#"{"cmd":"list_extensions"}"#.to_string(),
+                            });
+                            if let Some(err) = notice {
+                                eprintln!("[shell] toggle extension failed: {err}");
+                            }
+                        });
+                    }
+                }
+            }
+            IpcCommand::RemoveExtension { id } => {
+                if webview::is_builtin_extension_id(&id) {
+                    return;
+                }
+                let is_private = self
+                    .windows
+                    .get(&window_id)
+                    .map(|w| w.is_private)
+                    .unwrap_or(false);
+
+                if let Some(folder_path) = self.unpacked_ext_paths.remove(&id) {
+                    if !is_private {
+                        let _ = self.storage.remove_unpacked_extension(&folder_path);
+                    }
+                }
+
+                if let Some(win) = self.windows.get(&window_id) {
+                    let proxy = self.proxy.clone();
+                    win.chrome.remove_browser_extension(&id, move |res| {
+                        if let Err(err) = res {
+                            eprintln!("[shell] remove extension failed: {err}");
+                        }
+                        let _ = proxy.send_event(AppEvent::IpcCommand {
+                            window_id,
+                            from_ntp_tab: None,
+                            raw: r#"{"cmd":"list_extensions"}"#.to_string(),
+                        });
+                    });
+                }
             }
             IpcCommand::UiReady => {
                 self.flush_pending_stats();
@@ -1727,6 +2379,7 @@ impl BrowserApp {
             } => {
                 let mut record_history_info: Option<(String, String)> = None;
                 let mut is_active_tab = false;
+                let mut inject_script: Option<String> = None;
 
                 if let Some(win) = self.windows.get_mut(&window_id) {
                     let is_private = win.is_private;
@@ -1756,6 +2409,14 @@ impl BrowserApp {
                                         } else if tab.favicon.is_none() {
                                             tab.favicon = fallback_favicon_url(&url);
                                         }
+                                        if !self.settings.enabled_builtin_extensions.is_empty() {
+                                            inject_script = Some(
+                                                webview::builtin_extensions_sync_script(
+                                                    &self.settings.enabled_builtin_extensions,
+                                                    &url,
+                                                ),
+                                            );
+                                        }
                                     }
                                 }
                                 if webview::is_newtab_url(&url) {
@@ -1769,6 +2430,16 @@ impl BrowserApp {
                                     };
                                     record_history_info = Some((title, url));
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if let Some(script) = inject_script {
+                    if let Some(win) = self.windows.get(&window_id) {
+                        if let Some(tab) = win.tabs.iter().find(|t| t.id == tab_id) {
+                            if let Some(wv) = &tab.webview {
+                                let _ = wv.evaluate_script(&script);
                             }
                         }
                     }
@@ -1863,6 +2534,54 @@ impl BrowserApp {
                     self.push_single_tab_updated(window_id, tab_id);
                 }
             }
+            AppEvent::DownloadUpdated { item } => {
+                if let Some(existing) = self.downloads.iter_mut().find(|d| d.id == item.id) {
+                    *existing = item;
+                } else {
+                    self.downloads.insert(0, item);
+                    if self.downloads.len() > MAX_DOWNLOADS_HISTORY {
+                        self.downloads.truncate(MAX_DOWNLOADS_HISTORY);
+                    }
+                }
+                self.broadcast_downloads_list();
+            }
+            AppEvent::ExtensionsFetched {
+                window_id,
+                result,
+                notice,
+            } => match result {
+                Ok(list) => self.emit_extensions_list(window_id, list, true, notice),
+                Err(err) => self.emit_extensions_list(window_id, Vec::new(), false, Some(err)),
+            },
+            AppEvent::ExtensionLoaded {
+                window_id,
+                folder_path,
+                result,
+            } => match result {
+                Ok(ext) => {
+                    let is_private = self
+                        .windows
+                        .get(&window_id)
+                        .map(|w| w.is_private)
+                        .unwrap_or(false);
+                    self.unpacked_ext_paths
+                        .insert(ext.id.clone(), folder_path.clone());
+                    if !is_private {
+                        let _ = self
+                            .storage
+                            .upsert_unpacked_extension(&folder_path, ext.enabled);
+                    }
+                    self.request_extensions_list(None, None);
+                }
+                Err(err) => {
+                    self.request_extensions_list(Some(window_id), Some(err));
+                }
+            },
+            AppEvent::BrowsingDataCleared { window_id, message } => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::BrowsingDataCleared { message });
+                }
+            }
             AppEvent::ShieldBlocked {
                 window_id,
                 tab_id,
@@ -1913,9 +2632,6 @@ pub fn run(config: AppConfig) -> Result<(), String> {
     let mut app = BrowserApp::new(config, proxy.clone(), flush_tx)?;
     app.create_window(&event_loop, false, None)?;
 
-    // Single lightweight background scheduler handling:
-    // - 150ms coalesced Shields stats flushes (only when dirty; 0 wakes when idle)
-    // - 15s periodic Memory Saver ticks (also refreshes RAM info ONLY if Settings is open)
     let _ = std::thread::Builder::new()
         .name("brave-scheduler".to_string())
         .spawn(move || {
@@ -1971,12 +2687,16 @@ pub fn run(config: AppConfig) -> Result<(), String> {
 
                 match win_event {
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        let sidebar_visible = app.settings.sidebar_visible;
                         if let Some(win) = app.windows.get_mut(&window_id) {
-                            win.sync_layout();
+                            win.sync_layout(sidebar_visible);
                             let is_max = win.window.is_maximized();
                             if is_max != win.last_maximized {
                                 win.last_maximized = is_max;
-                                webview::update_window_corners(&win.window, is_max);
+                                webview::update_window_corners(
+                                    &win.window,
+                                    is_max || win.is_fullscreen,
+                                );
                                 win.emit_chrome(&UiEvent::WindowStateChanged {
                                     is_maximized: is_max,
                                 });
@@ -2036,14 +2756,27 @@ fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShor
             (KeyCode::KeyN, false) => Some(BrowserShortcut::NewWindow),
             (KeyCode::KeyL, false) => Some(BrowserShortcut::FocusOmnibox),
             (KeyCode::KeyR, false) => Some(BrowserShortcut::Reload),
+            (KeyCode::KeyP, false) => Some(BrowserShortcut::Print),
+            (KeyCode::KeyF, false) => Some(BrowserShortcut::FindInPage),
+            (KeyCode::KeyJ, false) => Some(BrowserShortcut::ToggleDownloads),
+            (KeyCode::KeyI, true) => Some(BrowserShortcut::OpenDevTools),
+            (KeyCode::Delete, true) => Some(BrowserShortcut::OpenClearBrowsingData),
             (KeyCode::Tab, false) => Some(BrowserShortcut::NextTab),
             (KeyCode::Tab, true) => Some(BrowserShortcut::PrevTab),
+            (KeyCode::Equal | KeyCode::NumpadAdd, _) => Some(BrowserShortcut::ZoomIn),
+            (KeyCode::Minus | KeyCode::NumpadSubtract, _) => Some(BrowserShortcut::ZoomOut),
+            (KeyCode::Digit0 | KeyCode::Numpad0, false) => Some(BrowserShortcut::ZoomReset),
             _ => None,
         };
     }
 
-    if !ctrl && !alt && !shift && code == KeyCode::F5 {
-        return Some(BrowserShortcut::Reload);
+    if !ctrl && !alt && !shift {
+        return match code {
+            KeyCode::F5 => Some(BrowserShortcut::Reload),
+            KeyCode::F11 => Some(BrowserShortcut::ToggleFullscreen),
+            KeyCode::F12 => Some(BrowserShortcut::OpenDevTools),
+            _ => None,
+        };
     }
 
     if alt && !ctrl && !shift {
@@ -2063,8 +2796,6 @@ fn is_valid_favicon_url(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("data:")
 }
 
-/// Synthesize a standard `<scheme>://<host>[:port]/favicon.ico` fallback URL
-/// when a site completes loading without publishing an explicit `FaviconUri`.
 fn fallback_favicon_url(page_url: &str) -> Option<String> {
     let parsed = url::Url::parse(page_url).ok()?;
     match parsed.scheme() {
@@ -2079,22 +2810,28 @@ fn fallback_favicon_url(page_url: &str) -> Option<String> {
 }
 
 /// Compute exact logical Content WebView bounds `(x, y, width, height)` reserving:
-/// - top: `CHROME_TOP_HEIGHT` (76px) + dynamic omnibox autocomplete strip
-/// - right: permanent `SIDEBAR_RAIL_WIDTH` (42px) + `SIDE_PANEL_WIDTH` (320px) when open
+/// - top: `CHROME_TOP_HEIGHT` (76px) + dynamic omnibox autocomplete / find bar
+/// - right: `SIDEBAR_RAIL_WIDTH` (42px) when `sidebar_visible == true`, plus
+///   `SIDE_PANEL_WIDTH` (320px) when a side panel is open.
 fn compute_content_bounds(
     win_w: f64,
     win_h: f64,
-    autocomplete_height_px: u32,
+    top_extra_px: u32,
+    sidebar_visible: bool,
     side_panel_open: bool,
 ) -> (f64, f64, f64, f64) {
-    let top_h = (CHROME_TOP_HEIGHT + autocomplete_height_px) as f64;
-    let right_inset = SIDEBAR_RAIL_WIDTH as f64
-        + if side_panel_open {
-            SIDE_PANEL_WIDTH as f64
-        } else {
-            0.0
-        };
-    let content_w = (win_w - right_inset).max(0.0);
+    let top_h = (CHROME_TOP_HEIGHT + top_extra_px) as f64;
+    let rail_w = if sidebar_visible {
+        SIDEBAR_RAIL_WIDTH as f64
+    } else {
+        0.0
+    };
+    let panel_w = if side_panel_open {
+        SIDE_PANEL_WIDTH as f64
+    } else {
+        0.0
+    };
+    let content_w = (win_w - rail_w - panel_w).max(0.0);
     let content_h = (win_h - top_h).max(0.0);
     (0.0, top_h, content_w, content_h)
 }
@@ -2104,25 +2841,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn content_bounds_reserve_sidebar_rail_and_optional_panel() {
-        // Side panel closed -> reserves 42px right rail and 76px top chrome
+    fn content_bounds_reserve_dynamic_sidebar_and_optional_panel() {
+        // Sidebar visible, panel closed -> reserves 42px right rail and 76px top chrome
         assert_eq!(
-            compute_content_bounds(1280.0, 820.0, 0, false),
+            compute_content_bounds(1280.0, 820.0, 0, true, false),
             (0.0, 76.0, 1238.0, 744.0)
         );
-        // Side panel open -> reserves 42px rail + 320px side panel = 362px right
+        // Sidebar hidden, panel closed -> full width 1280px!
         assert_eq!(
-            compute_content_bounds(1280.0, 820.0, 0, true),
+            compute_content_bounds(1280.0, 820.0, 0, false, false),
+            (0.0, 76.0, 1280.0, 744.0)
+        );
+        // Sidebar visible, panel open -> reserves 42 + 320 = 362px right
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, 0, true, true),
             (0.0, 76.0, 918.0, 744.0)
         );
-        // Autocomplete expanded -> pushes content down without overlap
+        // Sidebar hidden, panel open -> reserves only 320px right
         assert_eq!(
-            compute_content_bounds(1280.0, 820.0, 140, false),
-            (0.0, 216.0, 1238.0, 604.0)
+            compute_content_bounds(1280.0, 820.0, 0, false, true),
+            (0.0, 76.0, 960.0, 744.0)
+        );
+        // Find bar / autocomplete expanded -> pushes content down without overlap
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, 40, true, false),
+            (0.0, 116.0, 1238.0, 704.0)
         );
         // Very small window clamps cleanly to 0.0
         assert_eq!(
-            compute_content_bounds(200.0, 50.0, 0, true),
+            compute_content_bounds(200.0, 50.0, 0, true, true),
             (0.0, 76.0, 0.0, 0.0)
         );
     }

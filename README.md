@@ -20,8 +20,8 @@
 [![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows%2010%2F11-WebView2-0078D6?logo=windows)](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 [![Shields](https://img.shields.io/badge/Shields-adblock--rust-FB542B)](https://github.com/brave/adblock-rust)
-[![Binary Size](https://img.shields.io/badge/Release%20Exe-4.13%20MB-2ea44f)](#-benchmarks)
-[![Tests](https://img.shields.io/badge/Tests-41%2F41%20Passing-brightgreen)](#-benchmarks)
+[![Binary Size](https://img.shields.io/badge/Release%20Exe-4.34%20MB-2ea44f)](#-benchmarks)
+[![Tests](https://img.shields.io/badge/Tests-47%2F47%20Passing-brightgreen)](#-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <br />
@@ -58,8 +58,9 @@ Download the latest release package from [**GitHub Releases**](https://github.co
 
 ## ⚡ Highlights
 
-- **Tiny Native Footprint** — **`4.13 MB`** stripped fat-LTO release executable; Rust host process uses just **`10.35 MB`** private RAM even with full compiled EasyList + EasyPrivacy loaded.
-- **Windows 11 Frosted Glass + 42px Brave Sidebar Rail** — Native Win11 DWM Acrylic glass backdrop (`DWMSBT_TRANSIENTWINDOW`), permanent `42px` vertical Brave right sidebar rail, smooth 60fps GPU-composited micro-interactions, and **Google Search** by default (with one-click Google / Brave / DuckDuckGo switcher).
+- **Tiny Native Footprint** — **`4.34 MB`** stripped fat-LTO release executable; Rust host process uses just **`10.35 MB`** private RAM even with full compiled EasyList + EasyPrivacy loaded.
+- **21st.dev Liquid Glassmorphism + Custom Wallpapers** — Native Win11 DWM Acrylic glass backdrop (`DWMSBT_TRANSIENTWINDOW`), 6 curated aurora presets + custom PNG/JPG/WEBP photo wallpaper upload with live dimmer & glass style (`Liquid` / `Subtle` / `Solid`), toggleable `42px` vertical Brave right sidebar rail, smooth 60fps GPU-composited micro-interactions, and **Google Search** by default (with one-click Google / Brave / DuckDuckGo switcher).
+- **Real WebView2 Manifest V3 Extensions + Built-in Power-Ups** — Load unpacked Chrome/Brave MV3 extensions via `ICoreWebView2Profile7` (persisted across restarts) alongside 4 zero-RAM built-in power-ups (**Cookie Banner Blocker**, **Auto Dark Mode**, **YouTube Ad & Sponsor Skipper**, **Force Right-Click & Copy**).
 - **Drastically Lower RAM & Process Count** — Cuts 6-tab multi-site browsing down to **`8 processes / 117.6 MB`** Working Set (`82 MB` Eco pill) after one-click **Free RAM Now**, versus `20 processes / 1,321 MB` on regular Brave Desktop.
 - **Zero-WebView New Tab Page** — Opening 1 or 20 New Tabs spawns **0 extra WebView2 controllers, 0 processes, and 0 MB RAM**.
 - **Native Brave Shields (`adblock-rust`)** — Real-time COM `WebResourceRequested` interception, `NetworkOnly` filter engine, bundled offline rules, 24h async EasyList + EasyPrivacy `.dat` cache over Windows SChannel, per-domain toggles, and automatic **HTTP → HTTPS** upgrades.
@@ -94,6 +95,15 @@ Clicking the toolbar `🍃 Eco` pill or **Free RAM Now** unloads all inactive ba
 
 <img src="docs/screenshots/multitab-eco-freed.png" width="880" alt="6-tab session after Free RAM Now" />
 
+### 6. Authentic Brave Menu, Custom Wallpapers & MV3 Extensions
+Everyday Brave Hamburger Menu (`Sidebar [On|Off]`, `Zoom [- 100% + ⛶]`, `Downloads`, `Print`, `Find in page`, `DevTools`, `Delete browsing data`), 6 Liquid Glass wallpaper presets + custom photo upload with live dimmer, and live **`MV3 Ready`** WebView2 Chromium Extensions + 4 Built-in Power-Ups.
+
+<img src="docs/screenshots/brave-menu.png" width="880" alt="Liquid Glass Brave Hamburger Menu with Zoom and Sidebar controls" />
+
+<img src="docs/screenshots/custom-wallpapers.png" width="880" alt="Categorized Settings Appearance tab with Sunset wallpaper active live" />
+
+<img src="docs/screenshots/extensions-panel.png" width="880" alt="Extensions panel showing MV3 Ready WebView2 and 4 Built-in Power-Ups" />
+
 ---
 
 ## 📊 Benchmarks
@@ -109,8 +119,8 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 | **`brave-rust` — 6-Tab After Free RAM Now** | **8** | **117.6 MB** | **409.8 MB** | **-3 procs**, **-43.8% WS**, **-48.8% Private** (`82 MB` Eco pill) |
 
 **Build & Quality Metrics:**
-- **Release Binary**: `4.13 MB` (`4,329,472` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
-- **Unit Tests**: `41 / 41` passing (`cargo test`).
+- **Release Binary**: `4.34 MB` (`4,550,144` bytes) — `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, Windows SChannel (`native-tls-no-default`).
+- **Unit Tests**: `47 / 47` passing (`cargo test`).
 - **Lint**: `0` warnings (`cargo clippy --all-targets -- -D warnings`).
 
 ---
@@ -127,9 +137,10 @@ Measured live on **Windows 11 x64** (`125%` DPI, `1600×1025` client, WebView2 R
 | Multi-Window Normal & Private Mode | ✅ | `Ctrl+Shift+N`, WebView2 `InPrivate`, strictly zero SQLite writes in Private Mode |
 | Bookmarks, History & Omnibox Autocomplete | ✅ | Bundled SQLite (`WAL`, `prepare_cached`), frequency + recency ranking |
 | Portable Mode (`--portable`) | ✅ | Self-contained `.\data` directory alongside standard `%LOCALAPPDATA%\brave-rust` |
-| Frameless Brave Glass UI + 42px Sidebar Rail + Win11 DWM | ✅ | Win11 Acrylic glass backdrop, rounded corners, 42px right rail + docked 320px side panels, Google-default search switcher, embedded `.ico` |
-| Downloads Manager Panel | 🗺️ | Planned — WebView2 `DownloadStarting` handler + side-panel progress UI |
-| Find in Page (`Ctrl+F`) | 🗺️ | Planned — inline Chrome find bar wired to active Content WebView |
+| Frameless Brave Liquid Glass UI + Custom Wallpapers + Win11 DWM | ✅ | Win11 Acrylic glass, 6 wallpaper presets + custom PNG/JPG/WEBP upload (`<=8 MiB`), live dimmer, toggleable 42px right rail + docked 320px side panels, Google-default search switcher, real tab favicons, embedded `.ico` |
+| WebView2 Manifest V3 Extensions + Built-in Power-Ups | ✅ | `ICoreWebView2Profile7` unpacked Chrome/Brave MV3 extensions (persisted in SQLite) + 4 zero-RAM built-ins (`Cookie Banner Blocker`, `Auto Dark Mode`, `YouTube Ad & Sponsor Skipper`, `Force Right-Click & Copy`) |
+| Downloads Manager Panel (`Ctrl+J`) | ✅ | Live `ICoreWebView2_4::add_DownloadStarting` progress tracking & "Show in folder" |
+| Find in Page (`Ctrl+F`), Zoom, Fullscreen, Print & DevTools | ✅ | Floating 40px Liquid Glass Find bar, `50–200%` Content Zoom (`Ctrl+/-/0`), `F11`, `Ctrl+P`, `F12`, `Ctrl+Shift+Del` Delete Browsing Data |
 | Cosmetic CSS Element Hiding | 🗺️ | Planned — optional cosmetic filter injection toggle alongside `NetworkOnly` mode |
 | macOS (`WKWebView`) & Linux (`WebKitGTK`) Backends | 🗺️ | Planned — clean platform boundary already isolated under `src/webview/windows.rs` |
 
@@ -201,6 +212,13 @@ cargo build --release
 | `Ctrl+N` | New Normal Window |
 | `Ctrl+Shift+N` | New Private Window (`InPrivate`) |
 | `Ctrl+L` / `Alt+D` | Focus Omnibox |
+| `Ctrl+F` | Find in Page |
+| `Ctrl+J` | Downloads Panel |
+| `Ctrl+P` | Print Page |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom In / Out / Reset (`100%`) |
+| `F11` | Toggle Fullscreen |
+| `F12` / `Ctrl+Shift+I` | Open Developer Tools |
+| `Ctrl+Shift+Del` | Delete Browsing Data |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch next / previous tab |
 | `F5` / `Ctrl+R` | Reload active tab |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |

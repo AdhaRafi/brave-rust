@@ -228,4 +228,51 @@ mod tests {
         assert!(CHROME_JS.contains("memory_updated"));
         assert_eq!(SIDEBAR_RAIL_WIDTH, 42);
     }
+
+    #[test]
+    fn chrome_ui_contains_round9_panels_wallpapers_find_and_menu() {
+        assert!(CHROME_HTML.contains("id=\"view-menu\""));
+        assert!(CHROME_HTML.contains("id=\"view-downloads\""));
+        assert!(CHROME_HTML.contains("id=\"view-extensions\""));
+        assert!(CHROME_HTML.contains("id=\"find-bar\""));
+        assert!(CHROME_HTML.contains("id=\"wallpaper-grid\""));
+        assert!(CHROME_HTML.contains("id=\"wallpaper-custom-bg\""));
+        assert!(CHROME_HTML.contains("id=\"btn-load-unpacked\""));
+        assert!(CHROME_HTML.contains("id=\"btn-delete-browsing-data\""));
+        assert!(CHROME_HTML.contains("id=\"menu-zoom-reset\""));
+        assert!(CHROME_CSS.contains("body.sidebar-hidden"));
+        assert!(CHROME_CSS.contains("body.wp-sunset"));
+        assert!(CHROME_CSS.contains("body.glass-solid"));
+        assert!(CHROME_JS.contains("upload_custom_wallpaper"));
+        assert!(CHROME_JS.contains("load_unpacked_extension"));
+        assert!(CHROME_JS.contains("delete_browsing_data"));
+        assert!(CHROME_JS.contains("find_in_page"));
+        assert!(CHROME_JS.contains("isSafeWallpaperUrl"));
+
+        let wp_script = ui_event_script(&UiEvent::WallpaperUpdated {
+            preset: "custom".to_string(),
+            custom_url: Some("/wallpaper?v=1".to_string()),
+            dim: 35,
+            glass_style: "liquid".to_string(),
+        })
+        .expect("serialize wallpaper_updated");
+        assert!(wp_script.contains("\"wallpaper_updated\""));
+        assert!(wp_script.contains("\"/wallpaper?v=1\""));
+
+        let find_script = ui_event_script(&UiEvent::OpenFindBar).expect("serialize open_find_bar");
+        assert!(find_script.contains("\"open_find_bar\""));
+
+        let ext_script = ui_event_script(&UiEvent::ExtensionsList {
+            extensions: vec![],
+            webview_extensions_supported: true,
+            error: None,
+        })
+        .expect("serialize extensions_list");
+        assert!(ext_script.contains("\"extensions_list\""));
+        assert!(ext_script.contains("\"webview_extensions_supported\":true"));
+
+        let dl_script = ui_event_script(&UiEvent::DownloadsList { downloads: vec![] })
+            .expect("serialize downloads_list");
+        assert!(dl_script.contains("\"downloads_list\""));
+    }
 }

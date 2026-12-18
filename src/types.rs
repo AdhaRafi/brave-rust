@@ -93,6 +93,30 @@ impl SearchEngine {
     }
 }
 
+fn default_wallpaper_preset() -> String {
+    "aurora".to_string()
+}
+
+fn default_wallpaper_dim() -> u8 {
+    30
+}
+
+fn default_sidebar_visible() -> bool {
+    true
+}
+
+fn default_glass_style() -> String {
+    "liquid".to_string()
+}
+
+fn default_zoom_percent() -> u16 {
+    100
+}
+
+fn default_builtin_extensions() -> Vec<String> {
+    vec!["cookie-blocker".to_string()]
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -104,6 +128,20 @@ pub struct AppSettings {
     pub unload_after_secs: u64,
     #[serde(alias = "max_live_tabs")]
     pub max_loaded_tabs: usize,
+    #[serde(default = "default_wallpaper_preset")]
+    pub wallpaper_preset: String,
+    #[serde(default)]
+    pub custom_wallpaper_file: Option<String>,
+    #[serde(default = "default_wallpaper_dim")]
+    pub wallpaper_dim: u8,
+    #[serde(default = "default_sidebar_visible")]
+    pub sidebar_visible: bool,
+    #[serde(default = "default_glass_style")]
+    pub glass_style: String,
+    #[serde(default = "default_zoom_percent")]
+    pub zoom_percent: u16,
+    #[serde(default = "default_builtin_extensions")]
+    pub enabled_builtin_extensions: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -116,8 +154,55 @@ impl Default for AppSettings {
             suspend_after_secs: 60,
             unload_after_secs: 300,
             max_loaded_tabs: 4,
+            wallpaper_preset: default_wallpaper_preset(),
+            custom_wallpaper_file: None,
+            wallpaper_dim: default_wallpaper_dim(),
+            sidebar_visible: default_sidebar_visible(),
+            glass_style: default_glass_style(),
+            zoom_percent: default_zoom_percent(),
+            enabled_builtin_extensions: default_builtin_extensions(),
         }
     }
+}
+
+impl AppSettings {
+    /// Clamp numeric/enum fields into valid safe ranges.
+    pub fn sanitize(&mut self) {
+        self.wallpaper_dim = self.wallpaper_dim.min(80);
+        self.zoom_percent = self.zoom_percent.clamp(50, 200);
+        self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        if !matches!(
+            self.wallpaper_preset.as_str(),
+            "aurora" | "sunset" | "midnight" | "emerald" | "sakura" | "minimal" | "custom"
+        ) {
+            self.wallpaper_preset = default_wallpaper_preset();
+        }
+        if !matches!(self.glass_style.as_str(), "liquid" | "subtle" | "solid") {
+            self.glass_style = default_glass_style();
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadItem {
+    pub id: u64,
+    pub filename: String,
+    pub url: String,
+    pub save_path: String,
+    pub received_bytes: u64,
+    pub total_bytes: u64,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub enabled: bool,
+    pub is_builtin: bool,
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -155,9 +240,12 @@ impl ShieldStats {
 pub enum SidePanelKind {
     #[default]
     None,
+    Menu,
     Shields,
     Bookmarks,
     History,
+    Downloads,
+    Extensions,
     Settings,
 }
 
@@ -242,6 +330,55 @@ pub enum IpcCommand {
     },
     SleepInactiveTabs,
 
+    // Wallpapers & Appearance
+    SetWallpaperPreset {
+        preset: String,
+    },
+    UploadCustomWallpaper {
+        filename: String,
+        data_base64: String,
+    },
+    ResetWallpaper,
+
+    // Everyday browser controls
+    SetZoom {
+        delta: i16,
+    },
+    ToggleFullscreen,
+    PrintPage,
+    FindInPage {
+        query: String,
+        forward: bool,
+    },
+    StopFindInPage,
+    OpenDevTools,
+    DeleteBrowsingData {
+        clear_history: bool,
+        clear_cache: bool,
+        clear_cookies: bool,
+    },
+    ExitApp,
+
+    // Downloads
+    ListDownloads,
+    OpenDownloadFolder {
+        path: String,
+    },
+
+    // Extensions
+    ListExtensions,
+    LoadUnpackedExtension {
+        #[serde(default)]
+        path: Option<String>,
+    },
+    ToggleExtension {
+        id: String,
+        enabled: bool,
+    },
+    RemoveExtension {
+        id: String,
+    },
+
     // Bootstrap / handshake
     UiReady,
     NtpReady,
@@ -304,6 +441,30 @@ pub enum UiEvent {
     },
     MemoryUpdated {
         memory: MemoryInfo,
+    },
+    ZoomChanged {
+        zoom_percent: u16,
+    },
+    FullscreenChanged {
+        is_fullscreen: bool,
+    },
+    DownloadsList {
+        downloads: Vec<DownloadItem>,
+    },
+    ExtensionsList {
+        extensions: Vec<ExtensionInfo>,
+        webview_extensions_supported: bool,
+        error: Option<String>,
+    },
+    WallpaperUpdated {
+        preset: String,
+        custom_url: Option<String>,
+        dim: u8,
+        glass_style: String,
+    },
+    OpenFindBar,
+    BrowsingDataCleared {
+        message: String,
     },
     FocusOmnibox,
 }

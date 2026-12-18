@@ -1,20 +1,33 @@
 //! Windows-specific WebView2 COM integration (Shields network interception,
 //! Hybrid Memory Saver TrySuspend/Resume/Audio detection, HWND z-order,
-//! Chrome WebView hardening, DWM Windows 11 polish, process-tree RAM telemetry,
-//! working-set trimming, EcoQoS, and accelerator hooks).
+//! Chrome WebView hardening, DWM Windows 11 Acrylic/Glass polish, process-tree
+//! RAM telemetry, working-set trimming, EcoQoS, real Chromium Manifest V3
+//! extensions via `ICoreWebView2Profile7`, downloads, print UI, browsing data
+//! clearing, native folder picker, and accelerator hooks).
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Settings4, ICoreWebView2Settings5,
-    ICoreWebView2Settings6, ICoreWebView2_15, ICoreWebView2_22, ICoreWebView2_3, ICoreWebView2_8,
-    COREWEBVIEW2_COLOR, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2DownloadOperation,
+    ICoreWebView2Profile2, ICoreWebView2Profile7, ICoreWebView2Settings4, ICoreWebView2Settings5,
+    ICoreWebView2Settings6, ICoreWebView2_13, ICoreWebView2_15, ICoreWebView2_16, ICoreWebView2_22,
+    ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_BROWSING_DATA_KINDS,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY, COREWEBVIEW2_COLOR,
+    COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
@@ -25,9 +38,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
 };
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
+    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
+    ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-    SourceChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -36,6 +53,7 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
 };
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -53,7 +71,11 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB,
+    GetKeyState, VK_ADD, VK_CONTROL, VK_DELETE, VK_F11, VK_F12, VK_F5, VK_LEFT, VK_MENU,
+    VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
+};
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, LoadImageW, SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
@@ -65,6 +87,7 @@ use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use crate::shields::{BlockKind, ShieldsEngine};
+use crate::types::DownloadItem;
 use crate::webview::{is_internal_or_chrome_url, BrowserShortcut, ZOrder};
 
 /// Normal Brave border color `#343440` as Win32 COLORREF (`0x00BBGGRR`).
@@ -74,12 +97,22 @@ const DWM_BORDER_PRIVATE: u32 = 0x0075_2F4B;
 
 const BYTES_PER_MIB: f32 = 1024.0 * 1024.0;
 
+static NEXT_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Snapshot of a real WebView2 Chromium extension loaded into `ICoreWebView2Profile7`.
+#[derive(Debug, Clone)]
+pub struct WebViewExtensionRecord {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
 /// Apply native Windows 11 DWM glass & polish to the frameless browser window:
 /// - Immersive dark mode (so Acrylic/Mica renders dark frosted glass)
 /// - Full-client glass frame (`DwmExtendFrameIntoClientArea` with `-1` margins)
 /// - Frosted Acrylic system backdrop (`DWMSBT_TRANSIENTWINDOW`, falling back to
 ///   `DWMSBT_MAINWINDOW` Mica on older Win11 builds, gracefully ignored on Win10)
-/// - Rounded corners and a crisp hairline border matching Brave Dark/Private
+/// - Rounded corners, crisp hairline border, and embedded EXE `WM_SETICON` binding
 pub fn apply_window_polish(window: &Window, is_private: bool) {
     let hwnd = HWND(window.hwnd() as *mut c_void);
     unsafe {
@@ -130,9 +163,6 @@ pub fn apply_window_polish(window: &Window, is_private: bool) {
             std::mem::size_of::<u32>() as u32,
         );
 
-        // Bind embedded EXE icon resource ID 1 explicitly to both ICON_SMALL (16x16)
-        // and ICON_BIG (32x32) so Windows 11 Task Manager & Taskbar never fall back
-        // to the blank default icon on frameless windows.
         apply_embedded_window_icons(hwnd);
     }
 
@@ -199,6 +229,58 @@ pub fn update_window_corners(window: &Window, is_maximized: bool) {
     }
 }
 
+/// Open a native Windows folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`)
+/// for loading unpacked Chrome/Brave Manifest V3 extensions.
+pub fn pick_extension_folder(owner: &Window) -> Option<String> {
+    let hwnd = HWND(owner.hwnd() as *mut c_void);
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        let title = HSTRING::from("Select Unpacked Chrome / Brave Extension Folder");
+        let _ = dialog.SetTitle(&title);
+        if dialog.Show(Some(hwnd)).is_err() {
+            return None;
+        }
+        let item = dialog.GetResult().ok()?;
+        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = take_pwstr(pwstr);
+        if path.trim().is_empty() {
+            None
+        } else {
+            Some(path)
+        }
+    }
+}
+
+/// Reveal a downloaded file in Windows Explorer (`/select,<path>`), validating
+/// that the path exists on the local filesystem first.
+pub fn open_download_folder(path_str: &str) {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let path = Path::new(trimmed);
+    if path.is_file() {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+    } else if path.is_dir() {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn();
+    } else if let Some(parent) = path.parent() {
+        if parent.is_dir() {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(parent)
+                .spawn();
+        }
+    }
+}
+
 /// Set `ICoreWebView2Controller2::SetDefaultBackgroundColor` explicitly so new
 /// tabs and window resizes never flash white.
 pub fn set_default_background_color(webview: &WebView, rgba: (u8, u8, u8, u8)) {
@@ -252,6 +334,444 @@ pub fn configure_chrome_settings(webview: &WebView) {
                 let _ = s6.SetIsSwipeNavigationEnabled(false);
             }
         }
+    }
+}
+
+/// Open WebView2's native browser print dialog (`ICoreWebView2_16::ShowPrintUI`),
+/// falling back to `window.print()` on older WebView2 runtimes.
+pub fn show_print_ui(webview: &WebView) {
+    if let Ok(wv16) = webview.webview().cast::<ICoreWebView2_16>() {
+        if unsafe { wv16.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) }.is_ok() {
+            return;
+        }
+    }
+    let _ = webview.evaluate_script("window.print();");
+}
+
+/// Open Chromium DevTools for a Content WebView via `ICoreWebView2::OpenDevToolsWindow`.
+pub fn open_devtools(webview: &WebView) {
+    let core = webview.webview();
+    unsafe {
+        let _ = core.OpenDevToolsWindow();
+    }
+}
+
+/// Clear selected WebView2 profile browsing data kinds (`ICoreWebView2Profile2::ClearBrowsingData`).
+pub fn clear_browsing_data<F>(
+    webview: &WebView,
+    clear_history: bool,
+    clear_cache: bool,
+    clear_cookies: bool,
+    on_done: F,
+) where
+    F: FnOnce(Result<(), String>) + 'static,
+{
+    let mut kinds_bits: i32 = 0;
+    if clear_history {
+        kinds_bits |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0
+            | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0;
+    }
+    if clear_cache {
+        kinds_bits |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
+            | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0;
+    }
+    if clear_cookies {
+        kinds_bits |= COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES.0
+            | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE.0;
+    }
+    if kinds_bits == 0 {
+        on_done(Ok(()));
+        return;
+    }
+
+    let profile2 = (|| -> Result<ICoreWebView2Profile2, String> {
+        let wv13 = webview
+            .webview()
+            .cast::<ICoreWebView2_13>()
+            .map_err(|e| format!("ICoreWebView2_13 unavailable: {e}"))?;
+        let profile = unsafe { wv13.Profile() }.map_err(|e| format!("Profile unavailable: {e}"))?;
+        profile
+            .cast::<ICoreWebView2Profile2>()
+            .map_err(|e| format!("ICoreWebView2Profile2 unavailable: {e}"))
+    })();
+
+    let Ok(profile2) = profile2 else {
+        on_done(Err(profile2.unwrap_err()));
+        return;
+    };
+
+    let mut cb = Some(on_done);
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |res| {
+        if let Some(done) = cb.take() {
+            match res {
+                Ok(()) => done(Ok(())),
+                Err(e) => done(Err(format!("ClearBrowsingData failed: {e}"))),
+            }
+        }
+        Ok(())
+    }));
+
+    if let Err(err) =
+        unsafe { profile2.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS(kinds_bits), &handler) }
+    {
+        // Note: handler was not invoked on immediate error.
+        eprintln!("[shell] ClearBrowsingData call failed: {err}");
+    }
+}
+
+/// Returns `true` if the active WebView2 runtime exposes `ICoreWebView2Profile7`
+/// for real unpacked Chromium Manifest V3 extensions.
+pub fn supports_browser_extensions(webview: &WebView) -> bool {
+    get_profile7(webview).is_ok()
+}
+
+fn get_profile7(webview: &WebView) -> Result<ICoreWebView2Profile7, String> {
+    let wv13 = webview
+        .webview()
+        .cast::<ICoreWebView2_13>()
+        .map_err(|e| format!("WebView2 Profile API unavailable: {e}"))?;
+    let profile = unsafe { wv13.Profile() }.map_err(|e| format!("WebView2 Profile error: {e}"))?;
+    profile
+        .cast::<ICoreWebView2Profile7>()
+        .map_err(|_| "WebView2 Runtime does not support Profile7 browser extensions".to_string())
+}
+
+/// Load an unpacked Chromium/Brave extension directory into the shared WebView2 profile.
+pub fn add_browser_extension<F>(webview: &WebView, folder_path: &str, on_done: F)
+where
+    F: FnOnce(Result<WebViewExtensionRecord, String>) + 'static,
+{
+    let profile7 = match get_profile7(webview) {
+        Ok(p) => p,
+        Err(err) => {
+            on_done(Err(err));
+            return;
+        }
+    };
+
+    let mut cb = Some(on_done);
+    let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
+        let outcome = match (res, ext) {
+            (Ok(()), Some(ext)) => unsafe {
+                let mut id_pw = PWSTR::null();
+                let mut name_pw = PWSTR::null();
+                let mut enabled = BOOL::default();
+                let _ = ext.Id(&mut id_pw);
+                let _ = ext.Name(&mut name_pw);
+                let _ = ext.IsEnabled(&mut enabled);
+                Ok(WebViewExtensionRecord {
+                    id: take_pwstr(id_pw),
+                    name: take_pwstr(name_pw),
+                    enabled: enabled.as_bool(),
+                })
+            },
+            (Err(e), _) => Err(format!(
+                "Failed to load extension (ensure folder contains a valid manifest.json): {e}"
+            )),
+            (Ok(()), None) => Err("Extension loaded without metadata".to_string()),
+        };
+        if let Some(done) = cb.take() {
+            done(outcome);
+        }
+        Ok(())
+    }));
+
+    let path_h = HSTRING::from(folder_path);
+    if let Err(err) = unsafe { profile7.AddBrowserExtension(&path_h, &handler) } {
+        eprintln!("[shell] AddBrowserExtension failed: {err}");
+    }
+}
+
+/// Enumerate all Chromium extensions currently registered in `ICoreWebView2Profile7`.
+pub fn get_browser_extensions<F>(webview: &WebView, on_done: F)
+where
+    F: FnOnce(Result<Vec<WebViewExtensionRecord>, String>) + 'static,
+{
+    let profile7 = match get_profile7(webview) {
+        Ok(p) => p,
+        Err(err) => {
+            on_done(Err(err));
+            return;
+        }
+    };
+
+    let mut cb = Some(on_done);
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        let outcome = match (res, list) {
+            (Ok(()), Some(list)) => unsafe {
+                let mut count: u32 = 0;
+                let _ = list.Count(&mut count);
+                let mut out = Vec::with_capacity(count as usize);
+                for idx in 0..count {
+                    if let Ok(ext) = list.GetValueAtIndex(idx) {
+                        let mut id_pw = PWSTR::null();
+                        let mut name_pw = PWSTR::null();
+                        let mut enabled = BOOL::default();
+                        let _ = ext.Id(&mut id_pw);
+                        let _ = ext.Name(&mut name_pw);
+                        let _ = ext.IsEnabled(&mut enabled);
+                        out.push(WebViewExtensionRecord {
+                            id: take_pwstr(id_pw),
+                            name: take_pwstr(name_pw),
+                            enabled: enabled.as_bool(),
+                        });
+                    }
+                }
+                Ok(out)
+            },
+            (Err(e), _) => Err(format!("Failed to list browser extensions: {e}")),
+            (Ok(()), None) => Ok(Vec::new()),
+        };
+        if let Some(done) = cb.take() {
+            done(outcome);
+        }
+        Ok(())
+    }));
+
+    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
+        eprintln!("[shell] GetBrowserExtensions failed: {err}");
+    }
+}
+
+/// Enable or disable an installed WebView2 extension by ID.
+pub fn set_browser_extension_enabled<F>(webview: &WebView, ext_id: &str, enabled: bool, on_done: F)
+where
+    F: FnOnce(Result<(), String>) + 'static,
+{
+    let profile7 = match get_profile7(webview) {
+        Ok(p) => p,
+        Err(err) => {
+            on_done(Err(err));
+            return;
+        }
+    };
+
+    let target_id = ext_id.to_string();
+    let mut cb = Some(on_done);
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        if let Err(e) = res {
+            if let Some(done) = cb.take() {
+                done(Err(format!("Failed to locate extension: {e}")));
+            }
+            return Ok(());
+        }
+        let Some(list) = list else {
+            if let Some(done) = cb.take() {
+                done(Err("Extension list unavailable".to_string()));
+            }
+            return Ok(());
+        };
+        unsafe {
+            let mut count: u32 = 0;
+            let _ = list.Count(&mut count);
+            for idx in 0..count {
+                if let Ok(ext) = list.GetValueAtIndex(idx) {
+                    let mut id_pw = PWSTR::null();
+                    let _ = ext.Id(&mut id_pw);
+                    if take_pwstr(id_pw) == target_id {
+                        let mut inner_cb = cb.take();
+                        let enable_handler =
+                            BrowserExtensionEnableCompletedHandler::create(Box::new(move |hr| {
+                                if let Some(done) = inner_cb.take() {
+                                    done(hr.map_err(|e| format!("Extension toggle failed: {e}")));
+                                }
+                                Ok(())
+                            }));
+                        let _ = ext.Enable(enabled, &enable_handler);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        if let Some(done) = cb.take() {
+            done(Err("Extension not found in profile".to_string()));
+        }
+        Ok(())
+    }));
+
+    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
+        eprintln!("[shell] GetBrowserExtensions (toggle) failed: {err}");
+    }
+}
+
+/// Remove an installed WebView2 extension by ID.
+pub fn remove_browser_extension<F>(webview: &WebView, ext_id: &str, on_done: F)
+where
+    F: FnOnce(Result<(), String>) + 'static,
+{
+    let profile7 = match get_profile7(webview) {
+        Ok(p) => p,
+        Err(err) => {
+            on_done(Err(err));
+            return;
+        }
+    };
+
+    let target_id = ext_id.to_string();
+    let mut cb = Some(on_done);
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        if let Err(e) = res {
+            if let Some(done) = cb.take() {
+                done(Err(format!("Failed to locate extension: {e}")));
+            }
+            return Ok(());
+        }
+        let Some(list) = list else {
+            if let Some(done) = cb.take() {
+                done(Err("Extension list unavailable".to_string()));
+            }
+            return Ok(());
+        };
+        unsafe {
+            let mut count: u32 = 0;
+            let _ = list.Count(&mut count);
+            for idx in 0..count {
+                if let Ok(ext) = list.GetValueAtIndex(idx) {
+                    let mut id_pw = PWSTR::null();
+                    let _ = ext.Id(&mut id_pw);
+                    if take_pwstr(id_pw) == target_id {
+                        let mut inner_cb = cb.take();
+                        let rm_handler =
+                            BrowserExtensionRemoveCompletedHandler::create(Box::new(move |hr| {
+                                if let Some(done) = inner_cb.take() {
+                                    done(hr.map_err(|e| format!("Extension remove failed: {e}")));
+                                }
+                                Ok(())
+                            }));
+                        let _ = ext.Remove(&rm_handler);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        if let Some(done) = cb.take() {
+            done(Ok(()));
+        }
+        Ok(())
+    }));
+
+    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
+        eprintln!("[shell] GetBrowserExtensions (remove) failed: {err}");
+    }
+}
+
+/// Attach `ICoreWebView2_4::add_DownloadStarting` to track download progress and
+/// completion in real time while suppressing WebView2's default Edge download popup.
+pub fn attach_download_hook<F>(webview: &WebView, on_download_update: F)
+where
+    F: Fn(DownloadItem) + 'static,
+{
+    let Ok(wv4) = webview.webview().cast::<ICoreWebView2_4>() else {
+        return;
+    };
+
+    let on_update = Rc::new(on_download_update);
+    unsafe {
+        let mut token: i64 = 0;
+        let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let op = args.DownloadOperation()?;
+            let _ = args.SetHandled(true);
+
+            let id = NEXT_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
+            let save_path = {
+                let mut pw = PWSTR::null();
+                if args.ResultFilePath(&mut pw).is_ok() {
+                    take_pwstr(pw)
+                } else {
+                    read_download_path(&op)
+                }
+            };
+            let initial = snapshot_download(id, &op, &save_path);
+            on_update(initial);
+
+            let cb_bytes = Rc::clone(&on_update);
+            let path_bytes = save_path.clone();
+            let mut bytes_token: i64 = 0;
+            let bytes_handler = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                if let Some(op) = op.as_ref() {
+                    cb_bytes(snapshot_download(id, op, &path_bytes));
+                }
+                Ok(())
+            }));
+            let _ = op.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token);
+
+            let cb_state = Rc::clone(&on_update);
+            let path_state = save_path;
+            let mut state_token: i64 = 0;
+            let state_handler = StateChangedEventHandler::create(Box::new(move |op, _| {
+                if let Some(op) = op.as_ref() {
+                    cb_state(snapshot_download(id, op, &path_state));
+                }
+                Ok(())
+            }));
+            let _ = op.add_StateChanged(&state_handler, &mut state_token);
+
+            Ok(())
+        }));
+        let _ = wv4.add_DownloadStarting(&handler, &mut token);
+    }
+}
+
+unsafe fn read_download_path(op: &ICoreWebView2DownloadOperation) -> String {
+    let mut pw = PWSTR::null();
+    if op.ResultFilePath(&mut pw).is_ok() {
+        take_pwstr(pw)
+    } else {
+        String::new()
+    }
+}
+
+unsafe fn snapshot_download(
+    id: u64,
+    op: &ICoreWebView2DownloadOperation,
+    fallback_path: &str,
+) -> DownloadItem {
+    let url = {
+        let mut pw = PWSTR::null();
+        if op.Uri(&mut pw).is_ok() {
+            take_pwstr(pw)
+        } else {
+            String::new()
+        }
+    };
+    let live_path = read_download_path(op);
+    let save_path = if live_path.is_empty() {
+        fallback_path.to_string()
+    } else {
+        live_path
+    };
+    let filename = Path::new(&save_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "download".to_string());
+
+    let mut received: i64 = 0;
+    let mut total: i64 = 0;
+    let _ = op.BytesReceived(&mut received);
+    let _ = op.TotalBytesToReceive(&mut total);
+
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+    let _ = op.State(&mut state);
+    let state_str = match state {
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "completed",
+        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => "interrupted",
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS => "in_progress",
+        _ => "in_progress",
+    };
+
+    DownloadItem {
+        id,
+        filename,
+        url,
+        save_path,
+        received_bytes: received.max(0) as u64,
+        total_bytes: total.max(0) as u64,
+        state: state_str.to_string(),
     }
 }
 
@@ -536,7 +1056,6 @@ where
                 take_pwstr(pwstr)
             };
 
-            // Fast-path skip for embedded UI, New Tab Page, data/blob/about URLs.
             if is_internal_or_chrome_url(&uri) {
                 return Ok(());
             }
@@ -716,14 +1235,37 @@ fn match_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Browser
             (0x4E, false) => return Some(BrowserShortcut::NewWindow),       // Ctrl+N
             (0x4C, false) => return Some(BrowserShortcut::FocusOmnibox),    // Ctrl+L
             (0x52, false) => return Some(BrowserShortcut::Reload),          // Ctrl+R
+            (0x50, false) => return Some(BrowserShortcut::Print),           // Ctrl+P
+            (0x46, false) => return Some(BrowserShortcut::FindInPage),      // Ctrl+F
+            (0x4A, false) => return Some(BrowserShortcut::ToggleDownloads), // Ctrl+J
+            (0x49, true) => return Some(BrowserShortcut::OpenDevTools),     // Ctrl+Shift+I
+            (k, true) if k == VK_DELETE.0 as u32 => {
+                return Some(BrowserShortcut::OpenClearBrowsingData); // Ctrl+Shift+Del
+            }
             (k, false) if k == VK_TAB.0 as u32 => return Some(BrowserShortcut::NextTab),
             (k, true) if k == VK_TAB.0 as u32 => return Some(BrowserShortcut::PrevTab),
+            (k, _) if k == VK_OEM_PLUS.0 as u32 || k == VK_ADD.0 as u32 => {
+                return Some(BrowserShortcut::ZoomIn); // Ctrl+= / Ctrl++
+            }
+            (k, _) if k == VK_OEM_MINUS.0 as u32 || k == VK_SUBTRACT.0 as u32 => {
+                return Some(BrowserShortcut::ZoomOut); // Ctrl+-
+            }
+            (0x30, false) => return Some(BrowserShortcut::ZoomReset), // Ctrl+0
+            (k, false) if k == VK_NUMPAD0.0 as u32 => return Some(BrowserShortcut::ZoomReset),
             _ => {}
         }
     }
 
-    if !ctrl && !alt && !shift && vk == VK_F5.0 as u32 {
-        return Some(BrowserShortcut::Reload);
+    if !ctrl && !alt && !shift {
+        if vk == VK_F5.0 as u32 {
+            return Some(BrowserShortcut::Reload);
+        }
+        if vk == VK_F11.0 as u32 {
+            return Some(BrowserShortcut::ToggleFullscreen);
+        }
+        if vk == VK_F12.0 as u32 {
+            return Some(BrowserShortcut::OpenDevTools);
+        }
     }
 
     if alt && !ctrl && !shift {

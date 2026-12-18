@@ -4,6 +4,7 @@
   --toolbar-height: 40px;
   --side-panel-width: 320px;
   --sidebar-rail-width: 42px;
+  --wp-dim: 0.30;
 
   /* 21st.dev Liquid Glassmorphism Tokens */
   --aurora-base: #090b16;
@@ -134,6 +135,91 @@ body.private-mode {
   --ntp-violet: #f5d0fe;
 }
 
+/* ==================== CURATED WALLPAPER PRESETS ==================== */
+
+body.wp-sunset:not(.private-mode) {
+  --aurora-base: #160a10;
+  --aurora-mesh:
+    radial-gradient(52% 46% at 16% 14%, rgba(251, 84, 43, 0.46), transparent 64%),
+    radial-gradient(48% 46% at 80% 18%, rgba(245, 158, 11, 0.36), transparent 66%),
+    radial-gradient(54% 48% at 50% 92%, rgba(225, 29, 72, 0.36), transparent 66%),
+    linear-gradient(145deg, #160a10 0%, #2a1019 52%, #1d0c16 100%);
+}
+
+body.wp-midnight:not(.private-mode) {
+  --aurora-base: #070d1c;
+  --aurora-mesh:
+    radial-gradient(50% 46% at 18% 14%, rgba(37, 99, 235, 0.42), transparent 64%),
+    radial-gradient(48% 46% at 84% 20%, rgba(14, 165, 233, 0.34), transparent 66%),
+    radial-gradient(54% 48% at 52% 94%, rgba(20, 184, 166, 0.28), transparent 66%),
+    linear-gradient(145deg, #070d1c 0%, #0d1b36 50%, #081526 100%);
+}
+
+body.wp-emerald:not(.private-mode) {
+  --aurora-base: #061412;
+  --aurora-mesh:
+    radial-gradient(50% 46% at 16% 14%, rgba(16, 185, 129, 0.40), transparent 64%),
+    radial-gradient(48% 46% at 82% 18%, rgba(6, 182, 212, 0.34), transparent 66%),
+    radial-gradient(54% 48% at 50% 92%, rgba(5, 150, 105, 0.30), transparent 66%),
+    linear-gradient(145deg, #061412 0%, #0b2621 50%, #07191a 100%);
+}
+
+body.wp-sakura:not(.private-mode) {
+  --aurora-base: #150b1c;
+  --aurora-mesh:
+    radial-gradient(50% 46% at 18% 14%, rgba(244, 114, 182, 0.40), transparent 64%),
+    radial-gradient(48% 46% at 80% 18%, rgba(168, 85, 247, 0.36), transparent 66%),
+    radial-gradient(54% 48% at 52% 94%, rgba(251, 113, 133, 0.28), transparent 66%),
+    linear-gradient(145deg, #150b1c 0%, #241230 50%, #1a0d22 100%);
+}
+
+body.wp-minimal:not(.private-mode) {
+  --aurora-base: #111217;
+  --aurora-mesh: linear-gradient(160deg, #13141a 0%, #0e0f14 100%);
+}
+
+/* Glass Style Variants */
+body.glass-subtle {
+  --bg-titlebar: rgba(16, 18, 28, 0.62);
+  --bg-toolbar: rgba(20, 22, 34, 0.66);
+  --bg-panel: rgba(18, 20, 32, 0.78);
+  --bg-rail: rgba(16, 18, 28, 0.66);
+}
+
+body.glass-solid {
+  --bg-titlebar: #16171f;
+  --bg-toolbar: #20222c;
+  --bg-panel: #1b1d26;
+  --bg-rail: #171821;
+  --bg-card: #252734;
+}
+
+body.glass-solid .chrome-header,
+body.glass-solid .side-panel,
+body.glass-solid .sidebar-rail,
+body.glass-solid .ntp-stats-strip,
+body.glass-solid .ntp-tile-box,
+body.glass-solid .ntp-search-form,
+body.glass-solid .ntp-customize-btn,
+body.glass-solid .autocomplete-strip,
+body.glass-solid .find-bar {
+  backdrop-filter: none;
+}
+
+body.glass-solid .autocomplete-strip,
+body.glass-solid .find-bar {
+  background: #1b1d26;
+}
+
+/* Sidebar Hidden State (dynamically collapses right rail to 0px) */
+body.sidebar-hidden {
+  --sidebar-rail-width: 0px;
+}
+
+body.sidebar-hidden .sidebar-rail {
+  display: none;
+}
+
 *,
 *::before,
 *::after {
@@ -219,7 +305,25 @@ a:focus-visible {
   z-index: 0;
   background-color: var(--aurora-base);
   background-image: var(--aurora-mesh);
-  opacity: 0.90;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.wallpaper-custom-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.wallpaper-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: rgba(6, 8, 16, var(--wp-dim, 0.30));
   pointer-events: none;
 }
 
@@ -971,6 +1075,70 @@ body.panel-open .autocomplete-strip {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ==================== FLOATING GLASS FIND-IN-PAGE BAR (40px) ==================== */
+
+.find-bar {
+  position: fixed;
+  top: var(--chrome-top-height);
+  left: 0;
+  right: var(--sidebar-rail-width);
+  height: 40px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px;
+  background: rgba(16, 18, 32, 0.72);
+  backdrop-filter: blur(16px) saturate(170%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 6px 18px rgba(0, 0, 0, 0.28);
+  animation: dropdownEnter var(--dur-fast) var(--ease-out-snappy) both;
+}
+
+body.panel-open .find-bar {
+  right: calc(var(--sidebar-rail-width) + var(--side-panel-width));
+}
+
+.find-bar-inner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  max-width: 360px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.find-bar-icon {
+  color: var(--text-muted);
+}
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+}
+
+.find-input:focus-visible {
+  outline: none;
+}
+
+.find-nav-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
 }
 
 /* ==================== 21st.dev LIQUID GLASS ZERO-WEBVIEW NTP ==================== */
@@ -2333,6 +2501,350 @@ body.private-mode .ntp-modal-card {
   color: var(--text-secondary);
   word-break: break-all;
   user-select: text;
+}
+
+/* ==================== BRAVE HAMBURGER MENU, SETTINGS TABS, WALLPAPERS, DOWNLOADS, EXTENSIONS ==================== */
+
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-row {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.menu-row:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.menu-row:active {
+  transform: scale(0.985);
+}
+
+.menu-row-danger {
+  color: #fca5a5;
+}
+
+.menu-row-danger:hover {
+  background: var(--danger-soft);
+  color: #ffffff;
+}
+
+.menu-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.menu-row-left svg {
+  color: var(--text-secondary);
+}
+
+.menu-kbd {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.menu-control-row {
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.seg-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), color var(--dur-fast) var(--ease-out-snappy);
+}
+
+.seg-btn:hover {
+  color: #ffffff;
+}
+
+.seg-btn.active {
+  background: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.zoom-btn,
+.zoom-val {
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), transform var(--dur-fast) var(--ease-out-snappy);
+}
+
+.zoom-btn {
+  width: 26px;
+}
+
+.zoom-val {
+  min-width: 44px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-btn:hover,
+.zoom-val:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.zoom-btn:active,
+.zoom-val:active {
+  transform: scale(0.92);
+}
+
+/* Categorized Settings Tabs */
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+}
+
+.settings-tab-btn {
+  height: 28px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: background-color var(--dur-fast) var(--ease-out-snappy), color var(--dur-fast) var(--ease-out-snappy);
+}
+
+.settings-tab-btn:hover {
+  color: #ffffff;
+}
+
+.settings-tab-btn.active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Wallpaper Preset Swatch Grid (3x2) */
+.wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.wp-swatch {
+  height: 54px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 5px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  transition: transform var(--dur-fast) var(--ease-out-snappy), border-color var(--dur-fast) var(--ease-out-snappy), box-shadow var(--dur-fast) var(--ease-out-snappy);
+}
+
+.wp-swatch:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.wp-swatch.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.wp-sw-aurora {
+  background: linear-gradient(135deg, #fb542b 0%, #6d28d9 52%, #0284c7 100%);
+}
+.wp-sw-sunset {
+  background: linear-gradient(135deg, #fb542b 0%, #f59e0b 48%, #be123c 100%);
+}
+.wp-sw-midnight {
+  background: linear-gradient(135deg, #1d4ed8 0%, #0284c7 52%, #0f766e 100%);
+}
+.wp-sw-emerald {
+  background: linear-gradient(135deg, #059669 0%, #0891b2 55%, #064e3b 100%);
+}
+.wp-sw-sakura {
+  background: linear-gradient(135deg, #f472b6 0%, #9333ea 55%, #fb7185 100%);
+}
+.wp-sw-minimal {
+  background: linear-gradient(135deg, #272935 0%, #121319 100%);
+}
+
+.wp-upload-row {
+  margin-top: 2px;
+}
+
+.btn-full {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-bright);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.btn-link:hover {
+  background: var(--accent-soft);
+}
+
+.range-input {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Downloads & Extensions Cards */
+.dl-card,
+.ext-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+}
+
+.dl-top,
+.ext-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dl-name,
+.ext-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-meta,
+.ext-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.dl-progress-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.dl-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 150ms ease;
+}
+
+.dl-actions,
+.ext-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.info-banner-warn {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: #fef3c7;
 }
 
 /* Honor OS Reduced Motion Preference */
